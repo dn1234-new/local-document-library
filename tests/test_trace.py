@@ -105,8 +105,8 @@ check("the answer's file and page are recorded (a .txt file has no page)",
 check("the shortlist the model saw is recorded", t["attempts"] and t["attempts"][0]["shortlist"]
       and t["attempts"][0]["picked"] == 1)
 check("total time is recorded", t["total_ms"] >= max(s["start_ms"] + s["ms"] for s in t["spans"]) - 1)
-check("embedding the question shows up as separate calls", names.count("embed_query") >= 2,
-      f"{names.count('embed_query')} calls")
+check("the question is embedded once per answer (routing, search and scoring share it)",
+      names.count("embed_query") == 1, f"{names.count('embed_query')} calls")
 
 # 2. "none answers" -> a rewrite step and a second attempt
 CHOICE["value"] = 0

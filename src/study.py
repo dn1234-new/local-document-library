@@ -689,6 +689,18 @@ def web_answer(question: str, about: str) -> dict:
     return {"query": query, "answer": answer, "sources": [{"title": p["title"], "url": p["url"]} for p in pages]}
 
 
+def bank_skip(t: dict, repeated: set[str] = frozenset()):
+    """The filter for answering a question bank: a sentence is not evidence when it is a header,
+    heading or question (not_evidence), or when it is part of the question bank itself, such as
+    a multiple-choice option printed under a question ("c. shortest remaining processing time")."""
+    bank = _norm(re.sub(r"\[page \d+\]", " ", t.get("text") or "\n".join(t.get("questions") or [])))
+
+    def skip(text: str) -> bool:
+        key = _norm(text)
+        return bool(not_evidence(text, repeated)) or (len(key) >= MIN_EVIDENCE_CHARS and key in bank)
+    return skip
+
+
 def answer_bank(index, file: str, t: dict, web: bool | None = None, path: Path | None = None,
                 folder: Path | None = None) -> dict:
     """Practice questions from a question bank. Each is answered from the book by the normal search
@@ -700,7 +712,7 @@ def answer_bank(index, file: str, t: dict, web: bool | None = None, path: Path |
     repeated = repeated_lines(_page_texts(index, file))
     saved = list(meter._calls)    # answer_question resets the meter: keep the build's count
     out = []
-    index.skip_unit = lambda text: bool(not_evidence(text, repeated))
+    index.skip_unit = bank_skip(t, repeated)
     try:
         for q in t["questions"]:
             r = rag.answer_question(index, _ask_form(q))

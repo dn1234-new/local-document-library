@@ -61,10 +61,22 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "tests" / "experiment_cache"
 
 
+_recent_queries: dict[str, object] = {}   # text -> vector of the last few questions and search queries
+RECENT_QUERIES = 4
+
+
 def embed_query(text: str):
-    """The question's vector (one Ollama call), timed as its own step in the trace."""
+    """The question's vector, timed as its own step in the trace. Routing, search and sentence
+    scoring all ask for the same question's vector (and a rewrite adds a second query): the last
+    few are kept, so each text costs one Ollama call."""
+    if text in _recent_queries:
+        return np.array(_recent_queries[text], copy=True)
     with tracer.span("embed_query"):
-        return _embed_query(text)
+        vec = _embed_query(text)
+    _recent_queries[text] = np.array(vec, copy=True)
+    while len(_recent_queries) > RECENT_QUERIES:
+        _recent_queries.pop(next(iter(_recent_queries)))
+    return vec
 
 
 def norm(text: str) -> str:
