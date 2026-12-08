@@ -1,0 +1,605 @@
+"""Chat server: speaks the OpenAI chat API so Open WebUI (or any OpenAI-compatible client)
+can talk to the document search.
+
+Run (from the project root, Ollama running):
+    python src/server.py                 # http://127.0.0.1:8000/v1
+    RAG_PORT=8001 RAG_DATA_DIR=/path python src/server.py
+
+Documents: RAG_DATA_DIR, else collections/ if it exists (several collections, #6), else data/.
+With several collections, /v1/models lists "document-search" (picks the collection for each
+question) and "document-search/<name>" for each collection.
+
+Endpoints: GET /v1/models, POST /v1/chat/completions (streaming and not).
+
+Rules (same as the MCP server):
+  - Listens on 127.0.0.1 only. Optional API key: set RAG_API_KEY and clients must send it
+    (scripts/start.sh makes one per install and gives it to Open WebUI).
+  - Web pages in your browser cannot use it: requests must name 127.0.0.1 or localhost as the
+    host (stops DNS rebinding), browser requests from other sites are refused (Origin and
+    Sec-Fetch-Site), and POST bodies must be JSON, which a page cannot send to another site
+    without the browser asking this server first. RAG_ALLOWED_ORIGINS=url,url allows more origins.
+  - Read-only, except skills that the user runs by name (/web-import saves web pages into a
+    collection) and only after the user replies "yes". The data folder is fixed at start.
+  - Answers are the document's own words with file and page.
+  - The web is searched only when the user answers a "not found" reply with "search online",
+    and the result is labelled "not verified".
+Built on Starlette (installed together with the mcp package), so nothing new to install.
+"""
+import asyncio
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+import uuid
+from collections import Counter
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from starlette.applications import Starlette  # noqa: E402
+from starlette.concurrency import run_in_threadpool  # noqa: E402
+from starlette.middleware import Middleware  # noqa: E402
+from starlette.requests import Request  # noqa: E402
+from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse  # noqa: E402
+from starlette.routing import Route  # noqa: E402
+
+import condense  # noqa: E402
+import meter  # noqa: E402
+import rag  # noqa: E402
+import tracer  # noqa: E402
+tracer.SOURCE = "chat"   # who asked, in logs/traces.jsonl
+from config import AUTO_RELOAD  # noqa: E402
+from library import documents_key, open_library  # noqa: E402
+
+DATA_DIR = Path(os.environ.get("RAG_DATA_DIR") or (ROOT / "collections" if (ROOT / "collections").is_dir()
+                                                    else ROOT / "data")).resolve()
+HOST, PORT = "127.0.0.1", int(os.environ.get("RAG_PORT", "8000"))
+API_KEY = os.environ.get("RAG_API_KEY", "")
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"} | {
+    o.strip().rstrip("/") for o in os.environ.get("RAG_ALLOWED_ORIGINS", "").split(",") if o.strip()}
+MODEL_ID = "document-search"
+LOG_FILE = ROOT / "logs" / "server_calls.jsonl"
+OTHERS = 2
+QUOTE_CHARS = 300
+
+# Visible text the server puts at the start of its own replies, so the next message can be understood
+# without keeping any state on the server.
+NEED_DETAIL = "I need one detail to answer this."
+OFFER_WEB = 'Reply "search online" if you want me to try the web (the result will be marked not verified).'
+SEARCHING_FOR = "Searching for: "  # first line of a reply when the question was rewritten from the chat
+WEB_WORDS = {"search online", "search the web", "search web", "yes search online"}
+
+_library = None
+_library_key = None   # documents_key() when _library was opened
+_reload_lock = threading.Lock()
+_thread_lock = None  # created in lifespan (needs a running loop)
+
+# Skills (/skills, /<skill>, src/skills.py). A step that writes files or goes online waits for a
+# "yes"; the waiting step is kept here (in memory, for CONFIRM_MINUTES) under a code shown in the reply.
+CONFIRM_MINUTES = 15
+CONFIRM_TAG = re.compile(r"confirmation code ([0-9a-f]{6})")
+YES_WORDS = {"yes", "y", "ok", "okay", "go ahead", "yes please", "sure"}
+_pending: dict[str, tuple[float, object]] = {}
+
+
+# The watcher (a background thread, started with the server when AUTO_RELOAD is on) looks at the
+# documents folder every WATCH_SECONDS. A file added, changed or removed is indexed straight away
+# in the background; questions meanwhile are answered from the documents already indexed, with a
+# note saying what is still being indexed. Progress goes to the server log (shown by start.sh).
+WATCH_SECONDS = 2
+_watching = False
+_status: dict = {"indexing": None, "announce": None, "skipped": None}
+
+
+def _changes(old: tuple | None, new: tuple) -> list[str]:
+    """What differs between two documents_key() values, as short phrases."""
+    before = {n: (s, m) for n, s, m in (old or ())}
+    after = {n: (s, m) for n, s, m in new}
+    out = [f"{n} (new)" for n in after if n not in before]
+    out += [f"{n} (changed)" for n in after if n in before and before[n] != after[n]]
+    out += [f"{n} (removed)" for n in before if n not in after]
+    return out or ["collection settings"]
+
+
+def _watch() -> None:
+    global _library, _library_key
+    failed = None
+    skipped_seen = set(unsupported_files())
+    while True:
+        time.sleep(WATCH_SECONDS)
+        try:
+            skipped = set(unsupported_files())
+            new_skipped = sorted(skipped - skipped_seen)
+            skipped_seen = skipped
+            if new_skipped:
+                print(f"[watcher] not indexed (file type not supported): {', '.join(new_skipped)}",
+                      file=sys.stderr, flush=True)
+                _status["skipped"] = new_skipped
+            key = documents_key(str(DATA_DIR))
+            if _library is None or key == _library_key or key == failed:
+                continue
+            time.sleep(WATCH_SECONDS)   # a file still being copied keeps changing: wait until it settles
+            if documents_key(str(DATA_DIR)) != key:
+                continue
+            what = _changes(_library_key, key)
+            print(f"[watcher] noticed {', '.join(what)}: indexing now", file=sys.stderr, flush=True)
+            _status["indexing"], started = what, time.time()
+            lib = open_library(str(DATA_DIR))
+            with _reload_lock:
+                _library, _library_key = lib, key
+            _status["announce"], failed = what, None
+            print(f"[watcher] index updated in {time.time() - started:.0f} s: {', '.join(what)}",
+                  file=sys.stderr, flush=True)
+        except Exception as err:   # a broken file, Ollama down, ...: report once, try again when files change
+            failed = key
+            print(f"[watcher] could not index the change: {type(err).__name__}: {err}", file=sys.stderr, flush=True)
+        finally:
+            _status["indexing"] = None
+
+
+def start_watcher() -> None:
+    global _watching
+    if AUTO_RELOAD and not _watching:
+        _watching = True
+        threading.Thread(target=_watch, name="watcher", daemon=True).start()
+        print(f"[watcher] watching {DATA_DIR} for new, changed or removed documents", file=sys.stderr, flush=True)
+
+
+def status_note() -> str:
+    """A line for the top of an answer: what is being indexed now, or what just became searchable."""
+    skipped = ""
+    if _status.get("skipped"):
+        names, _status["skipped"] = _status["skipped"], None
+        skipped = (f"_Not indexed: {', '.join(names)} (file type not supported; use PDF, Word .docx, "
+                   f"text or Markdown)._\n\n")
+    return skipped + _indexing_note()
+
+
+def _indexing_note() -> str:
+    import progress
+    if _status["indexing"]:
+        cur = progress.CURRENT
+        how = f" ({cur['what'].lower()} {cur['done'] * 100 // max(cur['total'], 1)}% done)" if cur else ""
+        return (f"_Indexing {', '.join(_status['indexing'])}{how}. This answer comes from the documents "
+                f"indexed before it; ask again when indexing is done to include it._\n\n")
+    if _status["announce"]:
+        done, _status["announce"] = _status["announce"], None
+        return f"_Index updated: {', '.join(done)}. This answer includes it._\n\n"
+    return ""
+
+
+def get_library():
+    """The open library. Without the watcher (AUTO_RELOAD on but the server started another way,
+    as in tests), a document added, changed or removed since it was opened makes it open again
+    first: only those files are read and embedded again."""
+    global _library, _library_key
+    with _reload_lock:
+        key = documents_key(str(DATA_DIR)) if AUTO_RELOAD else None
+        if _library is not None and AUTO_RELOAD and not _watching and key != _library_key:
+            print("[server] documents changed: reading new or changed files", file=sys.stderr, flush=True)
+            _library = None
+        if _library is None:
+            print(f"[server] loading documents from {DATA_DIR}", file=sys.stderr, flush=True)
+            _library = open_library(str(DATA_DIR))
+            _library_key = key
+        return _library
+
+
+def model_ids() -> list[str]:
+    names = get_library().names
+    return [MODEL_ID] + ([f"{MODEL_ID}/{n}" for n in names] if len(names) > 1 else [])
+
+
+def collection_of(model: str) -> str | None:
+    """"document-search/investing" -> "investing"; "document-search" (or anything else) -> route."""
+    prefix = MODEL_ID + "/"
+    return model[len(prefix):] if model.startswith(prefix) else None
+
+
+# ---------- reading the chat ----------
+
+def text_of(message: dict) -> str:
+    c = message.get("content", "")
+    if isinstance(c, list):  # OpenAI "parts" format
+        return " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+    return str(c or "")
+
+
+def is_background_task(text: str) -> str | None:
+    """Open WebUI asks the model for chat titles, tags and follow-up suggestions with prompts that start
+    with '### Task:'. Those must not trigger a document search. Returns the kind, or None."""
+    if not text.lstrip().startswith("### Task:"):
+        return None
+    low = text.lower()
+    for kind in ("title", "tags", "follow"):
+        if kind in low[:400]:
+            return kind
+    return "other"
+
+
+def background_reply(kind: str) -> str:
+    return {"title": '{"title": "Document search"}', "tags": '{"tags": []}',
+            "follow": '{"follow_ups": []}'}.get(kind, "")
+
+
+def recover_question(prev_assistant: str, prev_user: str) -> str:
+    """The question we answered last time: the rewritten one if our reply showed it, else what the user typed."""
+    for line in prev_assistant.splitlines()[:4]:   # after a possible indexing note
+        line = line.strip().strip("_")
+        if line.startswith(SEARCHING_FOR):
+            return line[len(SEARCHING_FOR):].strip()
+    return prev_user
+
+
+def interpret(messages: list[dict]) -> dict:
+    """Decide what the last message means. Returns {"kind": ..., ...}:
+       question (question, detail, prior_questions, last_answer) | web (question) | task (reply) | empty."""
+    msgs = [m for m in messages if m.get("role") in ("user", "assistant")]
+    if not msgs or msgs[-1]["role"] != "user":
+        return {"kind": "empty"}
+    last = text_of(msgs[-1]).strip()
+    task = is_background_task(last)
+    if task:
+        return {"kind": "task", "reply": background_reply(task)}
+    prev_assistant = text_of(msgs[-2]).strip() if len(msgs) >= 2 and msgs[-2]["role"] == "assistant" else ""
+    prev_user = text_of(msgs[-3]).strip() if len(msgs) >= 3 and msgs[-3]["role"] == "user" else ""
+    if NEED_DETAIL in prev_assistant[:600] and prev_user:
+        return {"kind": "question", "question": recover_question(prev_assistant, prev_user), "detail": last,
+                "prior_questions": [], "last_answer": ""}
+    if OFFER_WEB in prev_assistant and prev_user and last.lower().strip(" .!") in WEB_WORDS:
+        earlier = [text_of(m).strip() for m in msgs[:-3] if m["role"] == "user"]
+        return {"kind": "web", "question": recover_question(prev_assistant, prev_user),
+                "prior_questions": [q for q in earlier if q and not is_background_task(q)]}
+    earlier = [text_of(m).strip() for m in msgs[:-1] if m["role"] == "user"]
+    earlier = [q for q in earlier if q and not is_background_task(q)]
+    return {"kind": "question", "question": last, "detail": "", "prior_questions": earlier,
+            "last_answer": prev_assistant}
+
+
+# ---------- writing the reply ----------
+
+def where(e: dict) -> str:
+    if e.get("url"):   # a saved web page (src/webimport.py)
+        return f"{e['file']} ({e['url']}, fetched {e.get('fetched')})"
+    return f"{e['file']}, page {e['page']}" if e.get("page") else e["file"]
+
+
+def quote_block(text: str) -> str:
+    return "\n".join("> " + line if line.strip() else ">" for line in text.strip().splitlines())
+
+
+def format_result(result: dict) -> str:
+    ev = result.get("evidence") or []
+    status = result["status"]
+    if status == "answered" and result.get("answer_mode") == "write":
+        cited = [e for e in ev if e.get("cited")]
+        out = [result["answer"].strip(), "", "**Evidence** (copied word for word):"]
+        out += [quote_block(f"{e['quote']}\n({where(e)})") + "\n" for e in cited]
+        dropped = (result.get("written") or {}).get("dropped") or []
+        if dropped:
+            out += [f"_{len(dropped)} sentence(s) left out because the passages do not support them._"]
+        if result.get("polarity_differs"):
+            out += ["", "**Note:** some close passages say NOT or no. Please read them before relying on this answer."]
+        others = [e for e in ev if not e.get("cited")][:OTHERS]
+        if others:
+            out += ["", "Other close passages:"]
+            out += [f"- ({where(e)}) {e['quote'][:QUOTE_CHARS]}" for e in others]
+        return "\n".join(out)
+    if status == "answered":
+        out = [quote_block(result["answer"]), "", f"**Source:** {where(ev[0])}"]
+        if result.get("polarity_differs"):
+            out += ["", "**Note:** some close passages say NOT or no. Please read them before relying on this answer."]
+        others = ev[1:1 + OTHERS]
+        if others:
+            out += ["", "Other close passages:"]
+            out += [f"- ({where(e)}) {e['quote'][:QUOTE_CHARS]}" for e in others]
+        return "\n".join(out)
+    if status == "clarify":
+        out = [NEED_DETAIL, "", f"**{result['clarifying_question']}**", "", "The documents give different answers:"]
+        out += [f"- ({where(e)}) {e['quote'][:QUOTE_CHARS]}" for e in ev]
+        return "\n".join(out)
+    out = ["I could not find an answer to this in the documents."]
+    if ev:
+        out += ["", "Closest passages (these do not answer the question):"]
+        out += [f"- ({where(e)}) {e['quote'][:QUOTE_CHARS]}" for e in ev]
+    out += ["", OFFER_WEB]
+    return "\n".join(out)
+
+
+def about_near(question: str) -> str:
+    """Context for the web query: the "about" lines of the files closest to the question."""
+    index = get_library().index_for(question)
+    return index.about_for(index.retrieve(question))
+
+
+def web_answer(question: str, prior_questions: list[str]) -> str:
+    try:
+        import websearch
+    except ImportError as err:
+        return f"Web search is not available here ({err})."
+    query = websearch.web_query(question, prior_questions, about_near(question), rag.ask, rag.parse)
+    head = [f"_Searched the web for: {query}_", ""]
+    pages = websearch.search_web(query)
+    if not pages:
+        reason = websearch.last_error
+        return "\n".join(head + [f"The web search failed: {reason}" if reason else "The web search found no pages."])
+    out = head + ["**Not verified:** this summary was written by the model from web pages, not from your documents.", "",
+                  websearch.summarize(question, pages), "", "Sources:"]
+    out += [f"{i}. {p['title']} - {p['url']}" for i, p in enumerate(pages, 1)]
+    return "\n".join(out)
+
+
+def _skill_reply(reply) -> str:
+    """Text of a skills.Reply for the chat; a confirmation is parked under a short code."""
+    global _library
+    if reply.reload:
+        _library = None   # new or changed documents are read at the next question
+    if not reply.confirm:
+        return reply.text
+    now = time.time()
+    for code in [c for c, (t, _) in _pending.items() if now - t > CONFIRM_MINUTES * 60]:
+        del _pending[code]
+    code = secrets.token_hex(3)
+    question, action = reply.confirm
+    _pending[code] = (now, action)
+    return (f"{reply.text}\n\n**{question}** Reply **yes** to go ahead, or anything else to cancel. "
+            f"_(confirmation code {code})_")
+
+
+def skill_turn(messages: list[dict], collection: str | None) -> str | None:
+    """The reply when the last message is a skill command or answers a skill's confirmation, else None."""
+    import skills
+    msgs = [m for m in messages if m.get("role") in ("user", "assistant")]
+    if not msgs or msgs[-1]["role"] != "user":
+        return None
+    last = text_of(msgs[-1]).strip()
+    if last.startswith("!"):   # in case the chat window keeps "/" for its own commands
+        last = "/" + last[1:]
+    ctx = skills.Context(get_library=get_library, collection=collection)
+    if skills.is_command(last):
+        return _skill_reply(skills.handle(last, ctx))
+    prev = text_of(msgs[-2]) if len(msgs) >= 2 and msgs[-2]["role"] == "assistant" else ""
+    m = CONFIRM_TAG.search(prev[-200:])
+    if not m:
+        return None
+    waiting = _pending.pop(m.group(1), None)
+    word = last.lower().strip(" .!")
+    if word not in YES_WORDS:   # "no" cancels; anything else is a new message and cancels too
+        return "Cancelled. Nothing was changed." if word in ("no", "n", "cancel", "stop") else None
+    if waiting is None:
+        return "That confirmation has expired (or the server restarted). Please type the command again."
+    return _skill_reply(waiting[1]())
+
+
+# Plain-language requests about the library itself, answered without searching the documents.
+_WORDS = r"(documents|document|files|docs|pdfs|sources)"
+_PLACE = r"(the )?(system|library|index|data( folder)?|collection)"
+LIST_DOCS = re.compile(
+    rf"^(please )?(list|show)( me)?( all)?( the| my| your)? {_WORDS}( in {_PLACE})?$"
+    rf"|^(what|which) {_WORDS} (do you have|are (there|indexed|loaded|available|searchable)|(are )?in {_PLACE})$"
+    rf"|^what are (the|your|my) {_WORDS}( in {_PLACE}| you have)?$"
+    rf"|^what (do you|can you) (know|search)( about)?$")
+REINDEX = re.compile(
+    rf"^(please )?(re-?index|rescan|re-?scan|reload|refresh|rebuild)( the)?( index| {_WORDS}| library| data)?"
+    rf"( in (the )?data( folder)?)?( now)?$")
+
+
+def _plain(text: str) -> str:
+    """Lower case, no markdown or punctuation, single spaces: for matching commands and comparing questions."""
+    return " ".join(re.sub(r"[^a-z0-9' -]", " ", text.lower().replace("*", "").replace("_", " ")).split())
+
+
+def unsupported_files() -> list[str]:
+    """Files in the documents folder that are not read (type not supported), hidden ones aside."""
+    from loader import SUPPORTED
+    out = []
+    for p in sorted(DATA_DIR.rglob("*")):
+        rel = p.relative_to(DATA_DIR)
+        if p.is_file() and not any(x.startswith(".") for x in rel.parts) and p.suffix.lower() not in SUPPORTED \
+                and p.name != "collection.json" and rel.parts[0] != "removed":
+            out.append(rel.as_posix())
+    return out
+
+
+def library_reply(kind: str) -> str:
+    lib = get_library()
+    lines = []
+    if kind == "reindex":
+        lines.append("Documents are indexed automatically: the folder is checked every few seconds, and a new, "
+                     "changed or removed file is indexed straight away (progress shows in the terminal that "
+                     "runs scripts/start.sh).")
+        if _status["indexing"]:
+            lines.append(f"Indexing now: {', '.join(_status['indexing'])}.")
+        lines.append("")
+    total = 0
+    for name, index in lib.indexes.items():
+        files = Counter(Path(c.metadata.get("source_file", "?")).name for c in index.chunks)
+        total += len(files)
+        head = f"**{name}**" + (f" ({index.about})" if getattr(index, "about", "") else "")
+        lines.append(head if len(lib.indexes) > 1 else "Searchable documents:")
+        lines += [f"- {f}" for f in sorted(files)]
+    skipped = unsupported_files()
+    if skipped:
+        lines += ["", "Not searchable (file type not supported; use PDF, Word .docx, text or Markdown):"]
+        lines += [f"- {f}" for f in skipped]
+    return "\n".join(lines).strip() + f"\n\n_{total} searchable file(s). Folder: {DATA_DIR.name}/_"
+
+
+def respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
+    """The whole reply text for these messages, plus {tokens, status} for the log. Blocking."""
+    skill_text = skill_turn(messages, collection)
+    if skill_text is not None:
+        return skill_text, {"status": "skill", "tokens": 0}
+    last_user = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+    plain = _plain(last_user)
+    if len(plain.split()) <= 10 and (LIST_DOCS.match(plain) or REINDEX.match(plain)):
+        return library_reply("list" if LIST_DOCS.match(plain) else "reindex"), {"status": "library", "tokens": 0}
+    action = interpret(messages)
+    kind = action["kind"]
+    if kind == "task":
+        return action["reply"], {"status": "task", "tokens": 0}
+    if kind == "empty":
+        return "Ask me a question about your documents.", {"status": "empty", "tokens": 0}
+    if kind == "web":
+        meter.reset()
+        text = web_answer(action["question"], action["prior_questions"])
+        return text, {"status": "web", "tokens": meter.snapshot()["total"] or 0}
+    question, shown, condense_tokens = action["question"], status_note(), 0
+    if not action["detail"]:
+        meter.reset()
+        t = time.perf_counter()
+        question = condense.condense(action["prior_questions"], action["last_answer"], action["question"],
+                                     rag.ask, rag.parse)
+        condense_tokens = meter.snapshot()["total"] or 0
+        if _plain(question) != _plain(action["question"]):   # not for case, markdown or punctuation only
+            shown += f"_{SEARCHING_FOR}{question}_\n\n"
+        tracer.preset(typed_question=action["question"], condensed=question != action["question"],
+                      condense_ms=round((time.perf_counter() - t) * 1000, 1), condense_tokens=condense_tokens)
+    result = get_library().answer(question, extra_context=action["detail"] or None, collection=collection)
+    tokens = result.get("tokens") or {}
+    return shown + format_result(result), {
+        "status": result["status"], "tokens": (tokens.get("total") or 0) + condense_tokens,
+        "input": tokens.get("input") or 0, "output": tokens.get("output") or 0,
+        "condensed": bool(shown), "condense_tokens": condense_tokens, "collection": result.get("collection"),
+        "trace_id": result.get("trace_id")}
+
+
+# ---------- HTTP ----------
+
+def refused(method: str, headers: dict[str, str]) -> tuple[int, str] | None:
+    """Why a request is refused (status, message), or None. headers: lower-case names."""
+    host = headers.get("host", "")
+    name = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
+    if name.lower() not in LOCAL_HOSTS:
+        return 421, "this server only answers requests addressed to 127.0.0.1 or localhost"
+    origin = headers.get("origin")
+    if origin is not None and origin.rstrip("/") not in ALLOWED_ORIGINS:
+        return 403, "requests from other web sites are not allowed"
+    if headers.get("sec-fetch-site", "") == "cross-site":
+        return 403, "requests from other web sites are not allowed"
+    if method == "POST" and not headers.get("content-type", "").lower().startswith("application/json"):
+        return 415, "the body must be JSON (Content-Type: application/json)"
+    return None
+
+
+class LocalOnly:
+    """ASGI middleware: refuse() every HTTP request before any route runs."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+            why = refused(scope["method"], headers)
+            if why:
+                print(f"[server] refused {scope['method']} {scope['path']}: {why[1]}", file=sys.stderr, flush=True)
+                return await JSONResponse({"error": {"message": why[1]}}, status_code=why[0])(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+def unauthorized(request: Request) -> bool:
+    return bool(API_KEY) and request.headers.get("authorization", "") != f"Bearer {API_KEY}"
+
+
+def log(entry: dict) -> None:
+    try:
+        LOG_FILE.parent.mkdir(exist_ok=True)
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as err:
+        print(f"[server] could not write call log: {err}", file=sys.stderr)
+
+
+async def models(request: Request):
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    return JSONResponse({"object": "list", "data": [
+        {"id": m, "object": "model", "created": 0, "owned_by": "local"} for m in model_ids()]})
+
+
+async def home(request: Request):
+    """So opening the address in a browser shows that the server is up (the real endpoints are below it)."""
+    return JSONResponse({"status": "ok", "model": MODEL_ID,
+                         "endpoints": ["GET /v1/models", "POST /v1/chat/completions"],
+                         "hint": "scripts/start.sh connects Open WebUI to this server"})
+
+
+def chunk(cid: str, created: int, model: str, delta: dict, finish: str | None = None) -> str:
+    body = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    return f"data: {json.dumps(body, ensure_ascii=False)}\n\n"
+
+
+async def chat(request: Request):
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    try:
+        body = await request.json()
+        messages = body["messages"]
+        assert isinstance(messages, list)
+    except Exception:
+        return JSONResponse({"error": {"message": "body must be JSON with a 'messages' list"}}, status_code=400)
+    stream = bool(body.get("stream"))
+    model = body.get("model") or MODEL_ID
+    cid, created, started = f"chatcmpl-{uuid.uuid4().hex[:24]}", int(time.time()), time.time()
+
+    async with _thread_lock:  # one question at a time: the index and token meter are shared
+        try:
+            text, info = await run_in_threadpool(respond, messages, collection_of(model))
+        except Exception as err:  # Ollama down, bad document, ...
+            print(f"[server] error: {type(err).__name__}: {err}", file=sys.stderr)
+            text, info = f"Something went wrong while searching: {type(err).__name__}: {err}", {"status": "error", "tokens": 0}
+    last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+    log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
+         "seconds": round(time.time() - started, 2)})
+
+    if not stream:
+        return JSONResponse({"id": cid, "object": "chat.completion", "created": created, "model": model,
+                             "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+                                          "finish_reason": "stop"}],
+                             "usage": {"prompt_tokens": info.get("input", 0), "completion_tokens": info.get("output", 0),
+                                       "total_tokens": info.get("tokens", 0)}})
+
+    async def events():
+        yield chunk(cid, created, model, {"role": "assistant", "content": ""})
+        for part in text.split("\n\n"):  # the answer is ready at once; send it paragraph by paragraph
+            yield chunk(cid, created, model, {"content": part + "\n\n"})
+        yield chunk(cid, created, model, {}, finish="stop")
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global _thread_lock
+    _thread_lock = asyncio.Lock()
+    await run_in_threadpool(get_library)
+    start_watcher()
+    import warmup
+    warmup.start_background()   # load the models now, not at the first question
+    print(f"[server] ready: http://{HOST}:{PORT}/v1  (model id: {MODEL_ID})", file=sys.stderr, flush=True)
+    yield
+
+
+async def dashboard(request: Request):
+    """The trace dashboard (src/dashboard.py), built fresh on each visit. With RAG_API_KEY set,
+    open it as /dashboard?key=<the key>, since a browser cannot send the Authorization header."""
+    if API_KEY and request.query_params.get("key") != API_KEY and unauthorized(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    import dashboard as dash
+    return HTMLResponse(await run_in_threadpool(dash.build))
+
+
+app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"])],
+                lifespan=lifespan, middleware=[Middleware(LocalOnly)])
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

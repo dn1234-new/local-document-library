@@ -1,0 +1,162 @@
+[
+ {
+  "question": "What amount of net earnings from self-employment means you must file a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "at least $400"
+  ]
+ },
+ {
+  "question": "How long must a child have lived with you to be your qualifying child?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "more than half of the year"
+  ]
+ },
+ {
+  "question": "When is a child permanently and totally disabled?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "substantial gainful activity"
+  ]
+ },
+ {
+  "question": "Under a multiple support agreement, what share of the support must the person claiming the dependent provide?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "more than 10%"
+  ]
+ },
+ {
+  "question": "Can you claim a housekeeper who works for you as a dependent?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "can’t claim them"
+  ]
+ },
+ {
+  "question": "For which children can you get the child tax credit?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "age 17 at the end"
+  ]
+ },
+ {
+  "question": "Is a nonresident alien spouse a qualifying person for head of household?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "isn’t a qualifying person"
+  ]
+ },
+ {
+  "question": "What is the maximum special allowance for passive real estate losses for married people filing separately who lived apart all year?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$12,500"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for married filing jointly with four boxes checked in Table 7?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "37,900"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for head of household with two boxes checked in Table 7?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "27,625"
+  ]
+ },
+ {
+  "question": "What must a valid SSN be for the enhanced deduction for seniors?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "valid for employment"
+  ]
+ },
+ {
+  "question": "For a qualifying surviving spouse aged 65 or older, what gross income requires filing a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "33,100"
+  ]
+ },
+ {
+  "question": "Which countries' residents can be claimed as dependents besides U.S. citizens and residents?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "Canada or Mexico"
+  ]
+ },
+ {
+  "question": "When is your standard deduction zero if you are married filing separately?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "spouse itemizes"
+  ]
+ },
+ {
+  "question": "What income from Puerto Rico is excluded for a bona fide resident for the whole year?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "sources within"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for 2030?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "How much is the penalty for not paying estimated tax?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "What is the income limit for the earned income credit?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "Which states charge a state income tax on social security benefits?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "How do I apply for an IRS payment plan?",
+  "expected_source": [],
+  "expected_keyword": null
+ }
+]

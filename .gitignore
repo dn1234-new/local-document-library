@@ -1,0 +1,29 @@
+# Your documents and everything derived from them stay local
+data/
+collections/
+removed/
+index_store/
+study/
+research/
+logs/
+tests/generation_*.json
+tests/results*/
+tests/*questions*.json
+!tests/public/*.json
+*.bak
+.history/
+.library-history.jsonl
+skills_settings.json
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.env
+scripts/private_terms.txt
+localtest/
+publictest/
+# Created by scripts/install.sh (removed by scripts/uninstall.sh)
+.install/
+.webui/
+.webui-data/

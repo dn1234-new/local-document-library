@@ -1,0 +1,207 @@
+[
+ {
+  "question": "How long must a cousin live with you to meet the member of household test?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "live with you all year"
+  ]
+ },
+ {
+  "question": "What happens if you divorce only to file as unmarried and remarry the next year?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "file as married individuals in both years"
+  ]
+ },
+ {
+  "question": "Must spouses filing a joint return use the same accounting period?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "same accounting period"
+  ]
+ },
+ {
+  "question": "If you remarried before the end of the year, what is your deceased spouse's filing status?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "married filing separately for that year"
+  ]
+ },
+ {
+  "question": "Which form does a custodial parent sign to release a claim to a child's exemption?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "8332"
+  ]
+ },
+ {
+  "question": "Above what amount of one-half of social security benefits plus other income must benefits be included in gross income for a single filer?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$25,000"
+  ]
+ },
+ {
+  "question": "What church wages require you to file a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$108.28"
+  ]
+ },
+ {
+  "question": "Does earned income include a taxable scholarship?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "taxable scholarship"
+  ]
+ },
+ {
+  "question": "Which form is used to apply for a taxpayer identification number for a pending adoption?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "W-7A"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for a qualifying surviving spouse with two boxes checked in Table 7?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "34,700"
+  ]
+ },
+ {
+  "question": "If your spouse died in 2026 before filing a 2025 return, which filing status can you choose for 2025?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "married filing jointly as your filing status on your 2025 return"
+  ]
+ },
+ {
+  "question": "When is a person considered married for the whole year?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "on the last day of your tax year"
+  ]
+ },
+ {
+  "question": "What is a context switch?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "switching the CPU from one process to another"
+  ]
+ },
+ {
+  "question": "What is the bootstrap code?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "first code that is executed when the OS starts"
+  ]
+ },
+ {
+  "question": "What is page fetching?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "bringing pages into memory"
+  ]
+ },
+ {
+  "question": "What is prefetching?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "predict when pages will be needed"
+  ]
+ },
+ {
+  "question": "What is a journaling file system?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "separate log file"
+  ]
+ },
+ {
+  "question": "Which file systems implement a journal log file?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "Windows NTFS and Linux ext3"
+  ]
+ },
+ {
+  "question": "How do fast storage devices move data to physical memory?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "direct memory access"
+  ]
+ },
+ {
+  "question": "What is a privileged system program?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "can run only in the kernel mode"
+  ]
+ },
+ {
+  "question": "What is the standard mileage rate for business use of a car?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "When was the Linux ext4 file system released?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "How much does a TurboTax subscription cost?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "What is the deadline for filing a state tax return in California?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "Who invented the journaling file system?",
+  "expected_source": [],
+  "expected_keyword": null
+ }
+]

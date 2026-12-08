@@ -1,0 +1,162 @@
+[
+ {
+  "question": "What field of vision counts as blind for the higher standard deduction?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "20 degrees or less"
+  ]
+ },
+ {
+  "question": "Can a married person who lives apart from their spouse file as head of household?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "even if you aren’t divorced"
+  ]
+ },
+ {
+  "question": "What share of the cost of keeping up a home must you pay to file as head of household?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "more than half the cost"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for married filing jointly when neither spouse is 65 or older or blind?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "31,500"
+  ]
+ },
+ {
+  "question": "For head of household filers aged 65 or older, what gross income requires filing a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "25,625"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for a single filer with two boxes checked in Table 7?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "19,750"
+  ]
+ },
+ {
+  "question": "How much extra standard deduction does a married dependent get per box checked?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$1,600"
+  ]
+ },
+ {
+  "question": "What is the maximum enhanced deduction for seniors if both spouses are eligible and file jointly?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$12,000"
+  ]
+ },
+ {
+  "question": "What is unearned income?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "interest, dividends, and capital"
+  ]
+ },
+ {
+  "question": "Within how many years must you generally file Form 1040-X for a credit or refund?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "3 years"
+  ]
+ },
+ {
+  "question": "What is a dependent's earned income threshold for filing if they are single, under 65 and not blind?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "15,750"
+  ]
+ },
+ {
+  "question": "When is your marital status determined for the tax year?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "end of your tax year"
+  ]
+ },
+ {
+  "question": "What does the qualifying surviving spouse filing status entitle you to?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "tax rates and the highest"
+  ]
+ },
+ {
+  "question": "What happens to a child's earnings if the parent actually received them?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "child’s gross income"
+  ]
+ },
+ {
+  "question": "What gross income makes it unlikely you can be claimed as a dependent unless you are a qualifying child?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$5,200 or more"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for 2019?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "What is the penalty amount for filing a return late?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "Which states have no state income tax?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "What is the maximum child tax credit?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "How do I file a return in Canada?",
+  "expected_source": [],
+  "expected_keyword": null
+ }
+]

@@ -1,0 +1,128 @@
+"""Step 1: load documents (PDF, TXT, MD, DOCX) with OCR fallback for scanned PDFs."""
+import re
+import sys
+from pathlib import Path
+
+from langchain_core.documents import Document
+from langchain_community.document_loaders import (
+    Docx2txtLoader,
+    PyPDFLoader,
+    TextLoader,
+)
+
+from config import TABLES
+
+SUPPORTED = {".pdf", ".txt", ".md", ".docx"}
+MIN_CHARS_PER_PAGE = 50  # pages with less text than this are treated as scanned
+
+
+def _load_pdf(path: Path) -> tuple[list[Document], int]:
+    """Return page documents and the number of pages read by OCR. A page with almost no text is
+    treated as scanned and read by OCR when Tesseract and Poppler are installed; otherwise it is
+    left empty and one warning says so (the rest of the file is still read)."""
+    pages = PyPDFLoader(str(path)).load()
+    ocr_pages, missed, why = 0, 0, ""
+    for d in pages:
+        if len(d.page_content.strip()) >= MIN_CHARS_PER_PAGE:
+            continue
+        page_no = int(d.metadata.get("page", 0)) + 1  # pdf2image pages are 1-based
+        if why:          # OCR already failed for this file: do not try every page
+            missed += 1
+            continue
+        try:
+            import pytesseract
+            from pdf2image import convert_from_path
+            image = convert_from_path(str(path), dpi=300, first_page=page_no, last_page=page_no)[0]
+            d.page_content = pytesseract.image_to_string(image, lang="eng")
+            d.metadata["ocr"] = True
+            ocr_pages += 1
+        except Exception as exc:   # not installed, or the programs it needs are missing
+            why, missed = f"{type(exc).__name__}: {exc}".splitlines()[0][:160], missed + 1
+    if missed:
+        print(f"Warning: {missed} page(s) of {path.name} look scanned (no text) and could not be read by OCR "
+              f"({why}). Install Tesseract and Poppler to read them (Mac: brew install tesseract poppler).",
+              file=sys.stderr, flush=True)
+    if TABLES:
+        _add_table_rows(path, pages)
+    return pages, ocr_pages
+
+
+def _add_table_rows(path: Path, pages: list[Document]) -> None:
+    """Append each table's rows (src/tables.py) after pypdf's text for that page.
+    pypdf's text stays as it is; a failure leaves the pages unchanged."""
+    try:
+        from tables import read_tables
+        rows = read_tables(path, {int(d.metadata.get("page", i)): d.page_content
+                                  for i, d in enumerate(pages)})
+    except Exception as exc:   # pdfplumber missing, or it cannot read this file
+        print(f"Warning: tables not read for {path.name} ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return
+    for i, d in enumerate(pages):
+        lines = rows.get(int(d.metadata.get("page", i)))
+        if lines:
+            d.page_content = d.page_content.rstrip() + "\n\n" + "\n".join(lines)
+            d.metadata["table_rows"] = len(lines)
+
+
+def _load_other(path: Path) -> list[Document]:
+    suffix = path.suffix.lower()
+    if suffix in {".txt", ".md"}:
+        return TextLoader(str(path), encoding="utf-8").load()
+    if suffix == ".docx":
+        return Docx2txtLoader(str(path)).load()
+    raise ValueError(f"Unsupported file type: {path}")
+
+
+_WEB_HEADER = re.compile(r"^---\nsource_url: (.+)\ntitle: (.*)\nfetched: (.+)\n---\n+")
+
+
+def _web_header(doc: Document) -> None:
+    """A web page saved by src/webimport.py starts with a header (address, title, date fetched).
+    Move it into the metadata, so answers cite the address and the header is not searched."""
+    m = _WEB_HEADER.match(doc.page_content)
+    if m:
+        doc.metadata.update(url=m.group(1).strip(), title=m.group(2).strip(), fetched=m.group(3).strip())
+        doc.page_content = doc.page_content[m.end():]
+
+
+def supported_files(data_dir: str) -> list[Path]:
+    """Every readable file under data_dir, in a fixed order (the order of the chunks)."""
+    return [p for p in sorted(Path(data_dir).rglob("*"))
+            if p.is_file() and p.suffix.lower() in SUPPORTED]
+
+
+def load_file(path: Path) -> tuple[list[Document], dict]:
+    """One file: its pieces and a report entry (pieces, characters, OCR pages, error).
+    A failing file gives no pieces and the error in the entry; it never raises."""
+    entry = {"file": path.name, "pieces": 0, "chars": 0, "ocr_pages": 0, "error": None}
+    pieces: list[Document] = []
+    try:
+        if path.suffix.lower() == ".pdf":
+            pieces, entry["ocr_pages"] = _load_pdf(path)
+        else:
+            pieces = _load_other(path)
+        for d in pieces:
+            d.metadata["source_file"] = path.name
+            if path.suffix.lower() == ".md":
+                _web_header(d)
+        entry["pieces"] = len(pieces)
+        entry["chars"] = sum(len(d.page_content) for d in pieces)
+    except Exception as exc:
+        pieces = []
+        entry["error"] = f"{type(exc).__name__}: {exc}"
+    return pieces, entry
+
+
+def load_documents(data_dir: str) -> tuple[list[Document], list[dict]]:
+    """Load every supported file under data_dir.
+
+    Returns the documents and a per-file report with pieces, characters,
+    OCR page count and any error. A failing file never stops the run.
+    """
+    docs: list[Document] = []
+    report: list[dict] = []
+    for path in supported_files(data_dir):
+        pieces, entry = load_file(path)
+        docs.extend(pieces)
+        report.append(entry)
+    return docs, report

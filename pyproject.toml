@@ -1,0 +1,28 @@
+[project]
+name = "local-document-library"
+version = "0.1.0"
+description = "A private, local document library: answers only from your own documents, with checkable quotes, file and page."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "pypdf",
+  "pdfplumber",
+  "rank_bm25",
+  "lancedb>=0.42",
+  "langchain-core",
+  "langchain-community",
+  "langchain-text-splitters",
+  "langchain-ollama>=1.2",
+  "pyyaml",
+  "fonttools",
+]
+
+[project.optional-dependencies]
+ocr = ["pytesseract", "pdf2image"]
+docx = ["docx2txt"]
+chat = ["starlette", "uvicorn"]
+mcp = ["mcp"]
+web = ["scrapling[rag]>=0.5.2", "tinysuite-search>=0.7.1"]
+dev = ["reportlab", "httpx"]
+all = ["local-document-library[ocr,docx,chat,mcp,web]"]

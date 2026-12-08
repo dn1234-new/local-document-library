@@ -1,0 +1,112 @@
+# Local Document Library
+
+A private document library that runs on your own machine. You drop in PDFs, Word files, text or saved web pages, then ask questions. You get a short answer in plain words, and under it the passages it rests on, copied word for word with the file and page, so you can check it. When the documents don't answer, it says so instead of guessing.
+
+Everything runs locally with [Ollama](https://ollama.com). No cloud service or paid AI subscription is needed.
+
+## What it does
+
+- **Answers you can check.** Search finds the closest passages by meaning and by keywords, and rules drop the ones that can't be the answer. A local model writes a short answer from the best six and cites them by number. Each sentence is then checked: it must cite a passage, every number in it must appear in what it cites, and the model is asked again whether the cited passages state it. Sentences that fail are left out, and the cited passages are shown word for word as evidence. If the answer rests on a table row, the row is quoted as is, because models can attach a table value to the wrong conditions. If no sentence survives, it falls back to quoting the single best passage. `RAG_ANSWER_MODE=quote` gives quotes only, the original behavior.
+- **Asks for missing context.** When the answer depends on a detail you didn't give (a plan, a region, a year), it asks for that detail.
+- **Several collections.** One folder per subject. Questions are routed to the right one, or searched across all when it's unclear.
+- **Study guides and a tutor.** Turns a textbook into topics, key ideas, terms and quizzes, each with a page and a supporting quote, plus a terminal tutor that grades your answers against the book.
+- **Interfaces.** Terminal, an OpenAI-compatible chat server (works with Open WebUI), an MCP server, and skills (`SKILL.md` folders) run by your local model.
+- **Web pages as sources.** Optional web search and page import, with robots.txt respected and one undo per change.
+- **Observability.** A trace log of every answer, a `doctor` report on where the time goes, and an offline dashboard.
+
+## Quick install (macOS and Linux)
+
+1. Get this folder and run the installer:
+
+   ```bash
+   git clone <this repository>
+   cd local-document-library
+   scripts/install.sh
+   ```
+
+2. Start it:
+
+   ```bash
+   scripts/start.sh
+   ```
+
+   The terminal shows progress while new documents are read and indexed (a large book can take several minutes the first time; later starts reuse the work, even after a stop part-way). Then your browser opens a chat (Open WebUI) with the model `document-search` already selected. Sign in as `admin@localhost` with the password in `.install/webui-login.txt`, which only your user account can read. Press Ctrl+C in the terminal to stop.
+
+The installer sets up everything, including [Ollama](https://ollama.com) and the two models if you don't have them: on a Mac with Homebrew it runs `brew install --cask ollama-app`; on a Mac without Homebrew it downloads the Ollama app from Ollama's GitHub releases into Applications; on Linux it runs Ollama's official install script, which asks for your password because it installs into `/usr` and adds a background service. If you already have Ollama, it is used as is. To install Ollama yourself instead, use `scripts/install.sh --no-ollama-install`.
+
+The installer also adds a sample document (IRS Publication 501) to `data/` if you have none, so you can try it straight away: ask "What is the standard deduction for married filing separately?". Put your own PDFs, Word files, text or Markdown in `data/`; they are read and indexed at the next start.
+
+**Install and uninstall are safe to repeat.** `scripts/install.sh` skips finished steps. Everything it creates stays inside this folder: Python 3.12 and the packages (via [uv](https://docs.astral.sh/uv/), downloaded into `.install/` if you don't have it), Open WebUI 0.13.5 in `.webui/`, and Open WebUI's data in `.webui-data/`. It never changes your shell profile, PATH or system Python. The only things outside the folder are Ollama and its two models.
+
+`scripts/uninstall.sh` removes all of that, including chat history in Open WebUI and the search index. It keeps your documents in `data/` and `collections/`. It keeps Ollama and the two models unless you add `--all`, and even then it removes Ollama only if the installer put it there. Delete the folder afterwards to remove the app completely.
+
+Requirements: macOS 14 (Sonoma) or newer, or Linux; `curl`; and about 16 GB of memory (the two models use about 13 GB while running; developed on a 32 GB Mac). Disk: several GB for Open WebUI and its dependencies (about 8 GB on Linux in our test; not yet measured on a Mac), plus about 12 GB for the models. Windows is untested. `scripts/install.sh --no-webui` skips Open WebUI if you only want the terminal, the MCP server or another chat client.
+
+Optional: Tesseract and Poppler for scanned PDFs (OCR), for example `brew install tesseract poppler`.
+
+### Manual install
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[all]"
+ollama pull qwen3-embedding:4b
+ollama pull qwen2.5:14b
+```
+
+Extras: `ocr`, `docx`, `chat`, `mcp`, `web`, or `all`.
+
+## Terminal use
+
+```bash
+.venv/bin/python src/answer.py data "What does the document say about X?"
+```
+
+For several collections, make one folder per subject under `collections/` and point the tools at `collections`.
+
+More: [chat server](docs/chat.md), [MCP server](docs/mcp.md), [skills and web import](docs/skills.md).
+
+## Settings
+
+Settings live in `src/config.py`, and most can be overridden with environment variables, for example `RAG_ANSWER_MODE=quote` (word-for-word answers only), `RAG_AUTO_WEB=0` (no automatic web search), `RAG_TRACE=0` (no trace log), `RAG_STORE=memory` (no on-disk index).
+
+Each collection can have a `collection.json` with a description, a one-line "about" per file, and optional condition groups. See the docstring in `src/collection.py`.
+
+## Tests
+
+Offline tests need no Ollama:
+
+```bash
+for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store; do python tests/$t.py; done
+```
+
+`tests/test_generation.py` measures accuracy against the real models. Public test documents and question sets are in [`tests/public/`](tests/public/SOURCES.md): an IRS publication (included) and an OpenStax textbook chapter (a script makes it from the book). For your own documents, write your own question files; they stay local (`.gitignore`).
+
+## Measured results
+
+On one 32 GB Mac with `qwen2.5:14b` and `qwen3-embedding:4b`, on a held-out set run once (`mixed_heldout3_questions.json`: 20 answerable questions about the IRS publication and the OpenStax chapter, plus 5 that neither answers), in written-answer mode:
+
+- 18 of 20 answered correctly, 1 wrong, 1 declined although the answer was in the document. Graded by hand, because keyword matching undercounts correct written answers.
+- 5 of 5 unanswerable questions declined.
+- Median time per question 7.2 seconds, about 880 chat tokens.
+
+One set of 25 questions on two documents is a small sample, so treat these as indicative. Known weak spots: a sentence with the right answer sometimes ranks below the six the model sees, and on development questions the model once attached a table value to the wrong conditions, which led to the table-row rule above (added after this run).
+
+## Privacy
+
+Your documents, indexes, logs and question files are listed in `.gitignore` and never leave your machine. `python scripts/privacy_scan.py` checks the repository for personal paths, email addresses and any terms you list in `scripts/private_terms.txt` (also ignored).
+
+## Security
+
+Both servers listen only on this computer (127.0.0.1). Web pages open in your browser can reach 127.0.0.1 too, so:
+
+- Open WebUI requires a sign-in. `scripts/start.sh` makes one account with a random password and turns off sign-up. It only accepts browser requests from its own address.
+- The document server accepts requests only from Open WebUI, which gets a random key made for this install (`.install/api_key`). It refuses requests addressed to any other host name (DNS rebinding), browser requests from other sites, and request bodies that are not JSON.
+- Adding or crawling a web page refuses private and local network addresses.
+- Fetched web pages are saved as text and never run. Text in a document or web page can still mislead the model, which is why every answer shows the quoted evidence with its source.
+
+`scripts/uninstall.sh` removes the account, the key and Open WebUI's chats along with the rest of `.install/` and `.webui-data/`.
+
+## Status
+
+A personal learning project, built step by step with an AI assistant and measured at each step. It is single-user. Expect rough edges.

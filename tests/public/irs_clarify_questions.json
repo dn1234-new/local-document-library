@@ -1,0 +1,30 @@
+[
+ {
+  "question": "What is the standard deduction?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": null
+ },
+ {
+  "question": "What gross income requires me to file a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": null
+ },
+ {
+  "question": "What is my standard deduction if I am 65 or older?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": null
+ },
+ {
+  "question": "Above what unearned income must a dependent file a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": null
+ }
+]

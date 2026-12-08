@@ -1,0 +1,182 @@
+[
+ {
+  "question": "What is the gross income test for a qualifying relative?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "less than $5,200"
+  ]
+ },
+ {
+  "question": "Which states are community property states?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "Arizona, California"
+  ]
+ },
+ {
+  "question": "When is a person considered to reach age 65?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "day before the person"
+  ]
+ },
+ {
+  "question": "What is the maximum enhanced deduction for seniors?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$6,000"
+  ]
+ },
+ {
+  "question": "Above what modified adjusted gross income is the enhanced deduction for seniors limited?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$75,000"
+  ]
+ },
+ {
+  "question": "What is the minimum standard deduction in the worksheet for dependents?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$1,350"
+  ]
+ },
+ {
+  "question": "How old can a student be and still meet the age test for a qualifying child?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "under age 24"
+  ]
+ },
+ {
+  "question": "Which form do you use to change from separate returns to a joint return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "1040-X"
+  ]
+ },
+ {
+  "question": "What is a foster child?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "authorized placement"
+  ]
+ },
+ {
+  "question": "What vision limit must an eye doctor certify for someone who isn't totally blind?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "20/200"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for head of household?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "23,625"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for a single filer?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "15,750"
+  ]
+ },
+ {
+  "question": "For a single filer aged 65 or older, what gross income requires filing a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "17,750"
+  ]
+ },
+ {
+  "question": "For a married couple filing jointly with one spouse 65 or older, what gross income requires filing a return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "33,100"
+  ]
+ },
+ {
+  "question": "What is the standard deduction for married filing separately with one box checked in Table 7?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "17,350"
+  ]
+ },
+ {
+  "question": "Who is responsible for the tax on a joint return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "jointly and individually"
+  ]
+ },
+ {
+  "question": "How long can you use the qualifying surviving spouse filing status after your spouse died?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "2 years"
+  ]
+ },
+ {
+  "question": "What does earned income include?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "professional fees"
+  ]
+ },
+ {
+  "question": "What must the interest and dividend income be less than to report a child's income on the parent's return?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "$13,500"
+  ]
+ },
+ {
+  "question": "If you are divorced under a final decree by the last day of the year, what is your marital status for the year?",
+  "expected_source": [
+   "p501.pdf"
+  ],
+  "expected_keyword": [
+   "unmarried for the whole year"
+  ]
+ }
+]

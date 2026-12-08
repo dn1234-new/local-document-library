@@ -1,0 +1,227 @@
+[
+ {
+  "question": "What is a deadlock?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "blocked forever"
+  ]
+ },
+ {
+  "question": "What is a zombie process?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "zombie state"
+  ]
+ },
+ {
+  "question": "What does the CPU state consist of?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "program counter (PC), the stack pointer (SP), and general-purpose registers"
+  ]
+ },
+ {
+  "question": "What is a translation lookaside buffer?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "recent virtual-to-physical address translations"
+  ]
+ },
+ {
+  "question": "What is thrashing?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "overwhelmed by the number of processes requesting memory"
+  ]
+ },
+ {
+  "question": "Which scheduling algorithm gives each process an equal share of the CPU?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "round-robin"
+  ]
+ },
+ {
+  "question": "What does shortest job first require the processor to know?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "processing time in advance"
+  ]
+ },
+ {
+  "question": "What is a semaphore?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "control access to a resource"
+  ]
+ },
+ {
+  "question": "What is an inode?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "metadata about a file or directory but not its name"
+  ]
+ },
+ {
+  "question": "What is an i-number?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "unique number given to an inode"
+  ]
+ },
+ {
+  "question": "What is a hypervisor?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "software layer between machine hardware and the operating systems"
+  ]
+ },
+ {
+  "question": "What is a page fault?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "not present in the main memory"
+  ]
+ },
+ {
+  "question": "What is the difference between a policy and a mechanism in an operating system?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "what needs to be done"
+  ]
+ },
+ {
+  "question": "What is a microkernel architecture?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "plug-ins"
+  ]
+ },
+ {
+  "question": "What is a monolithic design?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "entire OS is working in kernel space"
+  ]
+ },
+ {
+  "question": "What information does a process control block store?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "process ID, registers"
+  ]
+ },
+ {
+  "question": "What is two-factor authentication?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "cell phone as a key"
+  ]
+ },
+ {
+  "question": "What is an exokernel?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "making its core (kernel) really small"
+  ]
+ },
+ {
+  "question": "What is a critical section?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "only one thread can execute at once"
+  ]
+ },
+ {
+  "question": "What is an incremental backup?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "updated from the time of the previous backup"
+  ]
+ },
+ {
+  "question": "What is the working set size?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "total amount of memory a process requires"
+  ]
+ },
+ {
+  "question": "Which process state means waiting for an event, such as the end of an I/O operation?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "blocked"
+  ]
+ },
+ {
+  "question": "What does the stack allocation approach follow?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "last in, first out"
+  ]
+ },
+ {
+  "question": "What is fragmentation?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "blocks remain unused"
+  ]
+ },
+ {
+  "question": "What is a pipe used for?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "communication method between two processes"
+  ]
+ }
+]

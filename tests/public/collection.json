@@ -1,0 +1,45 @@
+{
+  "description": "Public test documents: an operating systems textbook chapter and an IRS publication on filing status, dependents and the standard deduction.",
+  "files": {
+    "p501.pdf": {
+      "about": "IRS Publication 501 (2025): who must file, filing status, dependents and the standard deduction",
+      "condition_groups": {
+        "filing_status": {
+          "single": [
+            "single"
+          ],
+          "married filing jointly": [
+            "married filing jointly",
+            "filing jointly"
+          ],
+          "married filing separately": [
+            "married filing separately",
+            "filing separately"
+          ],
+          "head of household": [
+            "head of household"
+          ],
+          "qualifying surviving spouse": [
+            "qualifying surviving spouse"
+          ]
+        },
+        "age": {
+          "under 65": [
+            "under 65"
+          ],
+          "65 or older": [
+            "65 or older",
+            "born before january 2, 1961"
+          ]
+        }
+      },
+      "clarify": {
+        "filing_status": "Which filing status: single, married filing jointly, married filing separately, head of household, or qualifying surviving spouse?",
+        "age": "Are you under 65, or 65 or older?"
+      }
+    },
+    "openstax-intro-cs-ch6-operating-systems.pdf": {
+      "about": "Introduction to Computer Science (OpenStax), chapter 6: operating systems"
+    }
+  }
+}

@@ -1,0 +1,162 @@
+[
+ {
+  "question": "What is the hardware abstraction layer?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "hardware abstraction layer"
+  ]
+ },
+ {
+  "question": "What is replication in a distributed file system?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "multiple copies of a file"
+  ]
+ },
+ {
+  "question": "What is a time slice?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "short time frame"
+  ]
+ },
+ {
+  "question": "What is NUMA?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "memory access time varies"
+  ]
+ },
+ {
+  "question": "What does an access control list specify?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "which users are granted the access"
+  ]
+ },
+ {
+  "question": "Which design consideration asks whether new features can be added?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "Extensibility"
+  ]
+ },
+ {
+  "question": "Which design consideration asks whether actions and processes can be reconstructed?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "Auditing"
+  ]
+ },
+ {
+  "question": "By how much did network speeds increase?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "1,000-fold"
+  ]
+ },
+ {
+  "question": "What is the storage access latency of flash memory?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "100 \u00b5s"
+  ]
+ },
+ {
+  "question": "How much memory do 64 TLB entries cover?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "256 KB"
+  ]
+ },
+ {
+  "question": "What does the device manager layer do?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "handles devices and provides buffering"
+  ]
+ },
+ {
+  "question": "What is a guest operating system?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "complete operating system inside a virtual machine"
+  ]
+ },
+ {
+  "question": "What is the frame buffer?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "bitmap that drives a video display"
+  ]
+ },
+ {
+  "question": "What is first come, first served scheduling also known as?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "FIFO"
+  ]
+ },
+ {
+  "question": "What is dual mode?",
+  "expected_source": [
+   "openstax-intro-cs-ch6-operating-systems.pdf"
+  ],
+  "expected_keyword": [
+   "separating the user mode from the system mode"
+  ]
+ },
+ {
+  "question": "Which version of the Linux kernel introduced the CFS scheduler?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "How much does a Windows 11 Pro licence cost?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "Who wrote the first UNIX operating system?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "What is the capital of Australia?",
+  "expected_source": [],
+  "expected_keyword": null
+ },
+ {
+  "question": "How many cores does an Apple M3 chip have?",
+  "expected_source": [],
+  "expected_keyword": null
+ }
+]

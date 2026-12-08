@@ -1,0 +1,98 @@
+[
+ {
+  "question": "reindex the files in data",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "delete the old documents",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "update the index please",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "export my answers to a spreadsheet",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "open the data folder",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "save this chat as a file",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "hi, how are you?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "thanks, that was helpful",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "who are you?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "tell me a joke about taxes",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "file a complaint about my neighbor's dog",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "What is the best filing cabinet for a home office?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "Which dependent of Zeus became a constellation?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "How do I head a soccer ball?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "How much does a marriage license cost in Nevada?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ },
+ {
+  "question": "What is the standard deviation of a normal distribution?",
+  "expected_source": [],
+  "expected_keyword": null,
+  "kind": "negative"
+ }
+]
