@@ -36,20 +36,31 @@ check("row numbers become a prefix, headers shift over them",
       ["T | (1) Metals: many; Semiconductors: few; Insulators: none",
        "T | (2) Metals: low; Semiconductors: mid; Insulators: high"])
 
-# 3. Truth table: a title row becomes the label; 0/1 values are data, not row numbers.
+# 3. Truth table: with no title above the table, a title row becomes the label; 0/1 values are
+# data, not row numbers. With a title above, the title wins and the one-cell row is dropped
+# (IRS Publication 501, Table 7: an instruction box above the chart is not its title).
 check("title row is the label, 0 and 1 stay data",
-      table_lines([["Truth table", "", ""], ["A", "B", "A+B"], ["0", "0", "0"], ["1", "1", "1"]], "x"),
+      table_lines([["Truth table", "", ""], ["A", "B", "A+B"], ["0", "0", "0"], ["1", "1", "1"]]),
       ["Truth table | A: 0; B: 0; A+B: 0", "Truth table | A: 1; B: 1; A+B: 1"])
+check("a title above the table wins over a one-cell first row",
+      table_lines([["Check the boxes below.", "", ""], ["A", "B", "A+B"], ["0", "0", "0"], ["1", "1", "1"]],
+                  "Table 7. Chart for blind people"),
+      ["Table 7. Chart for blind people | A: 0; B: 0; A+B: 0", "Table 7. Chart for blind people | A: 1; B: 1; A+B: 1"])
 
 # 4. Two columns: name: value pairs, no header.
 check("two columns are name: value",
       table_lines([["Name", "Mr. A"], ["Phone", "+1 555"]], "Contact"),
       ["Contact | Name: Mr. A", "Contact | Phone: +1 555"])
 
-# 5. Two-column rows already in pypdf's text in the same order are skipped.
+# 5. Two-column rows already in pypdf's text in the same order are skipped, unless the table
+# has a title: then the row line adds the title, which pypdf's line lacks.
 check("rows pypdf already has are skipped",
-      table_lines([["Note 1", "Keep it."], ["Note 2", "New text."]], "N", "Note 1 Keep it.\nsomething else"),
-      ["N | Note 2: New text."])
+      table_lines([["Note 1", "Keep it."], ["Note 2", "New text."]], "Table", "Note 1 Keep it.\nsomething else"),
+      ["Table | Note 2: New text."])
+check("with a title, rows pypdf already has are kept",
+      table_lines([["Single", "$15,750"], ["Head of household", "23,625"]], "Table 6. Chart for most people",
+                  "Single $15,750\nHead of household 23,625"),
+      ["Table 6. Chart for most people | Single: $15,750", "Table 6. Chart for most people | Head of household: 23,625"])
 
 # 6. A section row names the rows below it.
 check("section row leads the rows below",

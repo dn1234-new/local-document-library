@@ -28,8 +28,11 @@ Rules (all generic, none for a particular file):
   - the label is "Table" when the line above ends a sentence;
   - a first column of rising numbers (1, 2, 3) becomes a "(1)" prefix, and the header
     cells move over it when the header has exactly one cell fewer;
-  - a row of a table with no header is skipped when pypdf's text already has its
-    cells in the same order (nothing to add);
+  - a row of a table with no header and no title is skipped when pypdf's text already
+    has its cells in the same order (nothing to add);
+  - the label is the line just above the table, read only across the table's own width
+    (on a two-column page the other column's text would hide it); a one-cell first row
+    is the label only when there is no line above;
   - a table is skipped when most of its words are not in pypdf's text for the page
     (rotated or mirrored text that pdfplumber reads backwards).
 """
@@ -37,7 +40,7 @@ import re
 
 SEP = " | "                 # between the label and the cells; picker.py keeps such lines whole
 HEADER_MAX_CHARS = 60       # a "header" cell longer than this is data
-LABEL_MAX_CHARS = 80        # longest line above a table that is used as its label
+LABEL_MAX_CHARS = 120       # longest line above a table that is used as its label
 LABEL_LOOK_UP = 40          # points above the table searched for the label line
 MAX_ROW_CHARS = 700         # a row line is cut here (chunks are 800 characters)
 MIN_KNOWN_WORDS = 0.5       # share of the table's words that must be in pypdf's page text
@@ -70,7 +73,8 @@ def table_lines(grid, label: str = "Table", page_text: str = "") -> list[str]:
     width = max((len(r) for r in rows), default=0)
     rows = [r + [""] * (width - len(r)) for r in rows]
     if rows and width >= 2 and sum(bool(c) for c in rows[0]) == 1 and len(rows) > 2:
-        label = next(c for c in rows[0] if c)          # a title row, e.g. "Truth table"
+        if label == "Table":                           # no title above the table: the row is its title
+            label = next(c for c in rows[0] if c)      # e.g. "Truth table"
         rows = rows[1:]
     if len(rows) < 2 or width < 2:
         return []
@@ -106,8 +110,8 @@ def table_lines(grid, label: str = "Table", page_text: str = "") -> list[str]:
         if width > 2 and r[0] and not any(r[1:]):
             section = r[0]                             # a row such as "Others": names the rows below
             continue
-        if not has_header and known and _flat(" ".join(c for c in r if c)) in known:
-            continue                                   # pypdf already has this row as it is
+        if not has_header and label == "Table" and known and _flat(" ".join(c for c in r if c)) in known:
+            continue                                   # pypdf already has this row as it is, and no title to add
         cells, prefix = [], ""
         for i, (h, v) in enumerate(zip(heads, r)):
             if not v:
@@ -123,11 +127,14 @@ def table_lines(grid, label: str = "Table", page_text: str = "") -> list[str]:
     return lines
 
 
-def _label_above(page, top: float) -> str:
+def _label_above(page, top: float, x0: float = 0, x1: float | None = None) -> str:
     """The last short line of text just above the table, without frame characters."""
     if top <= 1:
         return ""
-    area = page.crop((0, max(0, top - LABEL_LOOK_UP), page.width, top))
+    x1 = page.width if x1 is None else x1
+    # Only the text above the table itself: on a two-column page, the other column's
+    # text at the same height would otherwise end the line and hide the title.
+    area = page.crop((max(0, x0), max(0, top - LABEL_LOOK_UP), min(page.width, x1), top))
     text = area.extract_text() or ""
     lines = [l.strip(" |│▶▷■□-") for l in text.splitlines() if l.strip(" |│▶▷■□-")]
     last = lines[-1] if lines else ""
@@ -141,7 +148,7 @@ def page_table_lines(page, page_text: str) -> list[str]:
     out = []
     for table in page.find_tables():
         grid = table.extract()
-        label = _label_above(page, table.bbox[1]) or "Table"
+        label = _label_above(page, table.bbox[1], table.bbox[0], table.bbox[2]) or "Table"
         out.extend(table_lines(grid, label, page_text))
     return out
 
