@@ -76,7 +76,7 @@ GENERIC_HEADINGS = {"working", "construction", "uses", "use", "applications", "s
                     "example", "advantages", "disadvantages", "procedure", "note", "notes", "explanation",
                     "derivation", "proof", "diagram", "circuit", "circuit diagram", "truth table", "theory"}
 # A question that needs more than one sentence: an "explain / describe ..." task or 3+ marks.
-_LONG_Q = re.compile(r"^\s*(?:(?:Q\.?\s*)?\d{1,3}[.)]\s+)?.*\b(explain|describe|distinguish|derive|discuss|working|"
+_LONG_Q = re.compile(r"^\s*(?:(?:Q\.?\s*)?\d{1,3} ?[.)]\s+)?.*\b(explain|describe|distinguish|derive|discuss|working|"
                      r"differences?|compare|classify)\b", re.I)
 _BIG_MARKS = re.compile(r"[(\[]\s*([3-9]|1\d)\s*m(?:arks?)?\s*[)\]]", re.I)
 SECTION_PROMPT = """Question: {question}
@@ -127,10 +127,10 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
-_QNUM = re.compile(r"^\s*(?:Q\.?\s*)?\d{1,3}[.)]\s+\S")
+_QNUM = re.compile(r"^\s*(?:Q\.?\s*)?\d{1,3} ?[.)]\s+\S")
 # A numbered line that asks something or gives the reader a task ("12. Explain ...") is an exam
 # question, not a fact.
-_TASK = re.compile(r"^\s*(?:Q\.?\s*)?\d{1,3}[.)]\s+(define|explain|give|state|write|draw|describe|distinguish|"
+_TASK = re.compile(r"^\s*(?:Q\.?\s*)?\d{1,3} ?[.)]\s+(define|explain|give|state|write|draw|describe|distinguish|"
                    r"mention|name|list|derive|classify|compare|discuss|prove|show|find|calculate|obtain|sketch|"
                    r"differentiate|identify|illustrate)\b", re.I)
 # Exam marks such as "(2m)", "(5 marks)", "[3 Marks]".
@@ -551,7 +551,7 @@ def _key(file: str, t: dict) -> str:
 
 def _ask_form(question: str) -> str:
     """The question as it is searched: without its number and exam marks ("(March-14 (3m))")."""
-    q = re.sub(r"^\s*(?:Q\.?\s*)?\d{1,3}[.)]\s+", "", question)
+    q = re.sub(r"^\s*(?:Q\.?\s*)?\d{1,3} ?[.)]\s+", "", question)
     while True:
         m = re.search(r"\s*\((?:[^()]|\([^()]*\))*\)\s*$", q)
         if not (m and _MARKS.search(m.group(0))):

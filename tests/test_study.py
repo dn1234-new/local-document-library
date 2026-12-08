@@ -318,6 +318,11 @@ check("ordinary text is not a question bank",
 check("a question is searched without its number and exam marks",
       study._ask_form("22. Give three differences. (July-14 (3m), March-19 (2m))") == "Give three differences."
       and study._ask_form("4. What is the knee voltage of silicon? (M.Q.P-I (1m))") == "What is the knee voltage of silicon?")
+SPACED = "\n".join(f"{n} . What is term number {n} in this chapter?" for n in range(1, 7))
+check("question numbers written with a space before the period ('4 . How is ...') are found",
+      study.question_bank(SPACED) is not None and len(study.question_bank(SPACED)) == 6
+      and study._ask_form("4 . How is efficiency defined?") == "How is efficiency defined?"
+      and study.not_evidence("6 . Who sets policies in OSs?") == "question")
 asked_q = []
 real_answer = rag.answer_question
 
