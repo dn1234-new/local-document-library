@@ -40,6 +40,9 @@ STEP_CODE = {
     "clarify_check": ("picker", "needs_clarification"),
     "rewrite": ("rag", "_answer_question"),
     "condense": ("condense", "condense"),
+    "grade_relevance": ("selfcheck", "grade_relevance"),
+    "grade_useful": ("selfcheck", "grade_useful"),
+    "regenerate": ("selfcheck", "write_checked"),
 }
 
 

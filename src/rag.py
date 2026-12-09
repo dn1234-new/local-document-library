@@ -31,6 +31,10 @@ confirm the passages state it); unsupported sentences are dropped, and the cited
 are shown word for word as evidence. If no sentence survives, it falls back to "quote".
 If the written answer rests on a table row, the row is quoted as is instead (models can
 attach a table value to the wrong row or column conditions).
+
+With config.SELF_CORRECT on (the default), src/selfcheck.py wraps the write step in a
+self-correcting loop: grade passages, write, check support with a separate model, write again
+if a sentence failed, grade usefulness; a failed grade rewrites the query (up to two times).
 """
 import hashlib
 import json
@@ -41,7 +45,8 @@ from pathlib import Path
 import numpy as np
 from langchain_ollama import ChatOllama
 
-from config import (ANSWER_MODE, WRITE_MAX_SENTENCES, CHAT_MODEL, CHAT_NUM_CTX, CLARIFY_MARGIN, EMBED_MODEL, EVIDENCE_COUNT, KEEP_ALIVE, MAX_CONTEXT_CHUNKS,
+import config
+from config import (ANSWER_MODE, GRADE_MODEL, SELF_CORRECT_REWRITES, WRITE_MAX_SENTENCES, CHAT_MODEL, CHAT_NUM_CTX, CLARIFY_MARGIN, EMBED_MODEL, EVIDENCE_COUNT, KEEP_ALIVE, MAX_CONTEXT_CHUNKS,
                     MAX_REWRITES, MIN_SIMILARITY, STORE, OLLAMA_URL, PICK_CONTEXT, PICK_FROM, KEYWORD_UNITS, RRF_K, TOP_K,
                     prefixes_for)
 from embedder import embed_query as _embed_query, embed_texts
@@ -436,7 +441,7 @@ def _option(n: int, u: dict) -> str:
 REWRITE_PROMPT = """This question did not match the documents well.
 Question: {question}
 {about}Rewrite it as a short search query using the words the documents would likely use. Keep the same meaning.
-Reply with JSON only: {{"query": "<query>"}}"""
+{tried}Reply with JSON only: {{"query": "<query>"}}"""
 
 
 WRITE_PROMPT = """Question: {question}
@@ -499,14 +504,49 @@ def _is_true(v) -> bool:
     return v is True or (isinstance(v, str) and v.strip().lower() in ("true", "yes"))
 
 
-def write_answer(question: str, shortlist: list[dict]) -> dict:
+def check_support(claim: str, cited: list[tuple[int, str]]) -> bool:
+    """Do the cited passages ([(number, text)]) state the claim? With self-correction on, a different
+    model (config.GRADE_MODEL) judges, so the writer does not grade its own work; else the chat model."""
+    if config.SELF_CORRECT and GRADE_MODEL and not _GRADER["missing"]:
+        verdict = ask_grader("\n\n".join(t for _, t in cited), claim)
+        if verdict is not None:
+            return verdict
+    options = "\n\n".join(f"[{c}] {t}" for c, t in cited)
+    return _is_true(parse(ask(SUPPORT_PROMPT.format(claim=claim, options=options), stage="support")).get("supported"))
+
+
+_GRADER = {"missing": False, "warned": False}
+
+
+def ask_grader(document: str, claim: str) -> bool | None:
+    """One call to the fact-checking model (bespoke-minicheck format: Document / Claim, answer Yes or No).
+    None if the model cannot be used (not downloaded): the chat model checks instead, with a warning once."""
+    llm = ChatOllama(model=GRADE_MODEL, base_url=OLLAMA_URL, temperature=0, num_predict=3, keep_alive=KEEP_ALIVE,
+                     num_ctx=CHAT_NUM_CTX)
+    try:
+        reply = llm.invoke(f"Document: {document}\nClaim: {claim}")
+    except Exception as exc:   # noqa: BLE001  (model not pulled, Ollama error)
+        if "not found" in str(exc).lower():   # not downloaded: stop trying until the next start
+            _GRADER["missing"] = True
+        if _GRADER["warned"]:
+            return None
+        _GRADER["warned"] = True
+        print(f"[selfcheck] grader {GRADE_MODEL} unavailable ({type(exc).__name__}: {str(exc)[:120]}); "
+              f"the chat model checks support instead. Fix: ollama pull {GRADE_MODEL}", file=sys.stderr, flush=True)
+        return None
+    meter.record("support_grader", reply)
+    return str(reply.content).strip().lower().startswith("yes")
+
+
+def write_answer(question: str, shortlist: list[dict], extra: str = "") -> dict:
     """The model writes a short answer from the shortlist, citing passages by number; each sentence
     is kept only if the passages it cites support it. Returns
     {"none": bool, "kept": [{text, cites}], "dropped": [{text, cites, why}], "used": [units]}.
     "none" means the model said no passage answers; empty "kept" (with none False) means fall back."""
     options = "\n\n".join(f"[{i + 1}] {u['text']}" for i, u in enumerate(shortlist))
     with tracer.span("write", options=len(shortlist)) as sp:
-        reply = ask(WRITE_PROMPT.format(question=question, options=options, n=WRITE_MAX_SENTENCES), stage="write")
+        reply = ask(WRITE_PROMPT.format(question=question, options=options, n=WRITE_MAX_SENTENCES) + extra,
+                    stage="write")
         sp["reply"] = reply[:200]
     got = parse(reply)
     raw = got.get("sentences") if isinstance(got, dict) else None
@@ -530,10 +570,7 @@ def write_answer(question: str, shortlist: list[dict]) -> dict:
                 why = "cites no passage"
             elif not numbers_supported(text, passages):
                 why = "a number is not in the cited passages"
-            else:
-                cited = "\n\n".join(f"[{c}] {shortlist[c - 1]['text']}" for c in cites)
-                verdict = parse(ask(SUPPORT_PROMPT.format(claim=text, options=cited), stage="support")).get("supported")
-                if not _is_true(verdict):
+            elif not check_support(text, [(c, shortlist[c - 1]["text"]) for c in cites]):
                     why = "the cited passages do not state it"
             if why:
                 out["dropped"].append({"text": text, "cites": cites, "why": why})
@@ -612,6 +649,13 @@ def _answer_question(index: Index, question: str, extra_context: str | None = No
     query = question
     rewrites = 0
     trace = []
+    self_correct = config.SELF_CORRECT and ANSWER_MODE == "write" and PICK_FROM
+    budget = None
+    if self_correct:
+        import selfcheck
+        budget = selfcheck.Budget()
+    max_rewrites = SELF_CORRECT_REWRITES if self_correct else MAX_REWRITES
+    tried = [question]
     while True:
         with tracer.span("retrieve", query=query, attempt=rewrites) as sp:
             hits = index.retrieve(query)
@@ -629,8 +673,13 @@ def _answer_question(index: Index, question: str, extra_context: str | None = No
         closest = [_evidence(index, u) for u in passed[:EVIDENCE_COUNT]]
         written = None
         table_row = None
+        partial = False
         if passed and PICK_FROM and ANSWER_MODE == "write":
-            written = write_answer(question, passed[:PICK_FROM])
+            if self_correct:
+                written = selfcheck.write_checked(question, passed[:PICK_FROM], budget)
+                trace[-1]["selfcheck"] = written["selfcheck"]
+            else:
+                written = write_answer(question, passed[:PICK_FROM])
             trace[-1]["written"] = {k: written[k] for k in ("none", "kept", "dropped")}
             if written["none"]:
                 passed = []   # the model says no passage answers: treat as no match
@@ -641,6 +690,7 @@ def _answer_question(index: Index, question: str, extra_context: str | None = No
                 table_row = rows[0]
                 passed = [table_row] + [u for u in passed if u is not table_row]
                 trace[-1]["table_row_quoted"] = True
+            partial = bool(written.get("partial"))
             if not written["kept"] or table_row:
                 written = None   # nothing supported (or a table row): answer with one passage
         if passed and PICK_FROM and written is None and table_row is None:
@@ -687,7 +737,7 @@ def _answer_question(index: Index, question: str, extra_context: str | None = No
                 return {**base, "status": "answered", "answer_mode": "write",
                         "answer": " ".join(k["text"] for k in written["kept"]), "evidence": evidence,
                         "written": {"kept": written["kept"], "dropped": written["dropped"]},
-                        "polarity_differs": polarity_differs,
+                        "polarity_differs": polarity_differs, "partial": partial,
                         "cited_valid": [f"E{i + 1}" for i in range(len(used))]}
             return {**base, "status": "answered", "answer_mode": "quote",
                     "write_fallback": ANSWER_MODE == "write" and table_row is None,
@@ -695,11 +745,17 @@ def _answer_question(index: Index, question: str, extra_context: str | None = No
                     "answer": best["text"], "evidence": evidence,
                     "polarity_differs": polarity_differs, "cited_valid": ["E1"]}
 
-        if rewrites < MAX_REWRITES:
+        if rewrites < max_rewrites and (budget is None or budget.left() >= 1):
             rewrites += 1
+            # Later rewrites are told what was already searched, so they try other words.
+            seen = "Queries already tried (try different words): " + "; ".join(tried) + "\n" if len(tried) > 1 else ""
             with tracer.span("rewrite") as sp:
-                query = parse(ask(REWRITE_PROMPT.format(question=question, about=index.about_for(hits)), stage="rewrite")).get("query", question)
+                query = parse(ask(REWRITE_PROMPT.format(question=question, about=index.about_for(hits), tried=seen),
+                                  stage="rewrite")).get("query", question)
                 sp["query"] = query
+            if budget is not None:
+                budget.spend()
+            tried.append(str(query))
             continue
 
         # Nothing answers: show the closest passages rather than guess.

@@ -4,6 +4,11 @@ from pathlib import Path
 
 EMBED_MODEL = "qwen3-embedding:4b"   # best retrieval on the 70-question set
 CHAT_MODEL = "qwen2.5:14b"           # every chat step: write/check answers, pick passages, rewrite queries, follow-ups, study guide, web query
+# Self-correcting answers (src/selfcheck.py). Support check by a different model than the writer, so
+# the writer's blind spots are not repeated by its judge. bespoke-minicheck is a 7B fact-checking
+# model (InternLM 2.5 base, license CC BY-NC 4.0: non-commercial use). Downloaded by install.sh.
+GRADE_MODEL = "bespoke-minicheck"
+GRADE_MODEL = os.environ.get("RAG_GRADE_MODEL", GRADE_MODEL).strip()   # "" = the chat model checks support
 OLLAMA_URL = "http://localhost:11434"
 # How long Ollama keeps each model loaded after its last use, in seconds (Ollama's own default is
 # 5 minutes; a negative value keeps it until Ollama stops). Longer = no slow first answer after a
@@ -44,6 +49,13 @@ STORE_DIR = Path(__file__).resolve().parents[1] / "index_store"
 ROUTE_MARGIN = 0.06       # lead below this: search all collections together (chosen from the #6 run)
 
 TOP_K = 5                 # chunks retrieved per query
+# Self-correcting loop (src/selfcheck.py), Self-RAG style: grade the shortlisted passages for
+# relevance, write, check each sentence with GRADE_MODEL, write once more if a sentence failed,
+# then grade whether the answer answers the question; a failed grade rewrites the search query.
+# RAG_SELF_CORRECT=0 = the path before (one rewrite, chat model checks support, no extra grades).
+SELF_CORRECT = os.environ.get("RAG_SELF_CORRECT", "1") != "0"
+SELF_CORRECT_REWRITES = 2      # query rewrites allowed when self-correcting
+SELF_CORRECT_MAX_CALLS = 12    # model calls per question; optional steps are skipped past this
 MAX_REWRITES = 1          # how many times the query may be rewritten before asking the user
 MAX_CONTEXT_CHUNKS = 12   # cap on chunks searched for sentences, including neighbours
 

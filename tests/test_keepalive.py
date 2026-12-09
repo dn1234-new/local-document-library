@@ -81,7 +81,8 @@ check("every chat request carries the chat window",
 
 seen.clear()
 r = warmup.warm(quiet=True)
-check("warm-up loads both models", all(isinstance(v, float) for v in r.values()) and len(r) == 2, str(r))
+expected = 3 if warmup.SELF_CORRECT and warmup.GRADE_MODEL else 2   # + the support checker (src/selfcheck.py)
+check("warm-up loads every model it uses", all(isinstance(v, float) for v in r.values()) and len(r) == expected, str(r))
 check("warm-up keeps them loaded too", seen and all(b.get("keep_alive") == 1234 for _, b in seen), str(seen))
 chat = [b for p, b in seen if p == "/api/chat"]
 check("warm-up asks for one token only", chat and (chat[0].get("options") or {}).get("num_predict") == 1, str(chat[:1]))

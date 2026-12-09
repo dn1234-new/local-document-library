@@ -15,6 +15,6 @@ jobs:
           RAG_TRACE: "0"
           RAG_WARMUP: "0"
         run: |
-          for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection; do
+          for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck; do
             python tests/$t.py || exit 1
           done
