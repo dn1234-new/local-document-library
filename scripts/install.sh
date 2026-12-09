@@ -151,7 +151,7 @@ fi
 
 if [ "$WITH_MODELS" = 1 ]; then
   say "Getting the models"
-  for model in $(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL|SMALL_MODEL|GRADE_MODEL) = "([^"]*)".*/\2/p' src/config.py); do
+  for model in $(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL|GRADE_MODEL) = "([^"]*)".*/\2/p' src/config.py); do
     if "$OLLAMA" list | awk 'NR > 1 {print $1}' | grep -qxF "$model"; then
       note "$model is already downloaded."
     else

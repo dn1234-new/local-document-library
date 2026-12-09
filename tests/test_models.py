@@ -36,32 +36,33 @@ def setup(memory_gb=32, have=ALL, loaded_limit="4", parallel=None, gpus=1, env=N
 
 p = setup()
 check("32 GB = standard profile", p["profile"] == "standard", p)
-check("standard: large stages on the 14B", models.for_stage("write") == "qwen2.5:14b" and
-      models.for_stage("pick") == "qwen2.5:14b" and models.for_stage("grade_relevance") == "qwen2.5:14b")
-check("standard: easy stages on the 3B", all(models.for_stage(s) == "qwen2.5:3b"
-                                             for s in ("rewrite", "condense", "web_query", "describe")))
-check("cascade: the second rewrite runs on the large model", models.for_stage("rewrite_large") == "qwen2.5:14b")
+check("standard (measured on a 32 GB Mac): one chat model for every stage, no reloads",
+      all(models.for_stage(s) == "qwen2.5:14b" for s in ("write", "pick", "grade_relevance", "rewrite", "condense",
+                                                           "web_query", "describe", "rewrite_large")))
 check("support check on the grader model", models.for_stage("support_grader") == "bespoke-minicheck")
 check("an unknown stage uses the large model", models.for_stage("something_new") == "qwen2.5:14b")
 check("warm-up list: every chat model once, large first",
-      models.all_models() == ["qwen2.5:14b", "qwen2.5:3b", "bespoke-minicheck"], models.all_models())
+      models.all_models() == ["qwen2.5:14b", "bespoke-minicheck"], models.all_models())
 check("the plan line names the profile, the models and the machine",
-      all(x in models.line() for x in ("profile standard", "qwen2.5:3b", "32 GB", "8 performance")), models.line())
+      all(x in models.line() for x in ("profile standard", "qwen2.5:14b", "32 GB", "8 performance")), models.line())
 
-p = setup(loaded_limit=None)
-check("Ollama's default limit (3 per GPU): 4 models would swap, so easy stages use the large model",
-      p["small"] == "qwen2.5:14b" and any("OLLAMA_MAX_LOADED_MODELS" in n for n in p["notes"]), p)
-p = setup(loaded_limit=None, gpus=2)
-check("two GPUs: the default limit is 6, the 3B is used", p["small"] == "qwen2.5:3b", p)
+p = setup(memory_gb=64)
+check("64 GB = large profile: easy stages on the 7B", p["profile"] == "large" and p["small"] == "qwen2.5:7b"
+      and all(models.for_stage(s) == "qwen2.5:7b" for s in ("rewrite", "condense", "web_query", "describe")), p)
+check("cascade: the second rewrite runs on the large model", models.for_stage("rewrite_large") == p["large"])
+p = setup(memory_gb=64, loaded_limit=None)
+check("large profile, 4 models over Ollama's default limit of 3: easy stages use the large model",
+      p["small"] == p["large"] and any("OLLAMA_MAX_LOADED_MODELS" in n for n in p["notes"]), p)
+p = setup(memory_gb=64, loaded_limit=None, gpus=2)
+check("two GPUs: the default limit is 6, the 7B is used", p["small"] == "qwen2.5:7b", p)
 
 p = setup(memory_gb=16)
-check("16 GB = small profile, 7B for large stages", p["profile"] == "small" and p["large"] == "qwen2.5:7b", p)
+check("16 GB = small profile, the 7B for every stage", p["profile"] == "small" and p["large"] == p["small"] == "qwen2.5:7b", p)
 p = setup(memory_gb=16, have={k: 1 for k in ALL if k != "qwen2.5:7b"})
 check("a missing model is not downloaded: the next choice is used and the pull command named",
       p["large"] == "qwen2.5:14b" and any("ollama pull qwen2.5:7b" in n for n in p["notes"]), p)
 p = setup(memory_gb=64)
-check("64 GB = large profile; no 32B/72B installed, so the 14B", p["profile"] == "large" and p["large"] == "qwen2.5:14b"
-      and p["small"] == "qwen2.5:7b", p)
+check("64 GB, no 32B/72B installed: the 14B for large stages", p["large"] == "qwen2.5:14b", p)
 
 p = setup(env={"RAG_MODEL_PROFILE": "single"})
 check("RAG_MODEL_PROFILE=single: one model for every stage", p["small"] == p["large"] == "qwen2.5:14b", p)

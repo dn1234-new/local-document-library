@@ -10,10 +10,15 @@ different machines can be compared. It does not change during a run, except for 
 when a small model's query rewrite still finds nothing, the next rewrite uses the large model
 (stage "rewrite_large").
 
-Profiles (memory thresholds are first guesses, not measured):
-  small     under 24 GB    large stages qwen2.5:7b,  small stages qwen2.5:3b
-  standard  24 to 48 GB    large stages qwen2.5:14b, small stages qwen2.5:3b
-  large     over 48 GB     large stages the biggest installed of LARGE_CHOICES, small stages qwen2.5:7b
+Profiles (memory thresholds are first guesses):
+  small     under 24 GB    every stage qwen2.5:7b
+  standard  24 to 48 GB    every stage qwen2.5:14b
+  large     over 48 GB     large stages the biggest installed of qwen2.5:72b/32b/14b, small stages qwen2.5:7b
+Why one model under 48 GB: measured on a 32 GB Mac (2026-12-09, tests/check_stages.py), Ollama kept
+only three models in memory even with OLLAMA_MAX_LOADED_MODELS=4, so each switch to a small model
+unloaded and reloaded one: questions needing query rewrites went from 6.6 s to 10.5 s (median) with
+the same accuracy, and the relevance/usefulness grades on qwen2.5:3b lost accuracy (IRS 17 -> 16
+right, OpenStax 15 -> 14). RAG_MODEL_PROFILE or RAG_STAGE_MODELS still choose a small model anywhere.
 The support check (src/selfcheck.py) is its own stage, run by config.GRADE_MODEL.
 
 Ollama keeps at most OLLAMA_MAX_LOADED_MODELS models loaded (default 3 per GPU). If the plan needs
@@ -43,8 +48,8 @@ import config  # noqa: E402
 SMALL_STAGES = {"rewrite", "condense", "web_query", "describe"}
 CHECK_STAGES = {"support_grader"}
 PROFILES = {
-    "small": {"large": ["qwen2.5:7b", "qwen2.5:14b"], "small": ["qwen2.5:3b", "qwen2.5:7b"]},
-    "standard": {"large": [config.CHAT_MODEL], "small": [config.SMALL_MODEL]},
+    "small": {"large": ["qwen2.5:7b", "qwen2.5:14b"], "small": None},     # None: the large model
+    "standard": {"large": [config.CHAT_MODEL], "small": None},
     "large": {"large": ["qwen2.5:72b", "qwen2.5:32b", config.CHAT_MODEL], "small": ["qwen2.5:7b", config.SMALL_MODEL]},
 }
 STANDARD_MIN_GB, LARGE_MIN_GB = 24, 48   # first guesses: 14B + embeddings + checker need about 18 GB
@@ -160,7 +165,7 @@ def plan() -> dict:
     large, note = _first_installed(p["large"], have)
     notes += [note] if note else []
     small = large
-    if profile != "single":
+    if profile != "single" and p["small"]:
         small, note = _first_installed(p["small"], have)
         notes += [note] if note else []
     check = config.GRADE_MODEL if config.SELF_CORRECT and config.GRADE_MODEL else None

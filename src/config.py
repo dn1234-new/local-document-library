@@ -5,7 +5,8 @@ from pathlib import Path
 EMBED_MODEL = "qwen3-embedding:4b"   # best retrieval on the 70-question set
 CHAT_MODEL = "qwen2.5:14b"           # the large model: writing and checking answers, picking passages, study guide, tutor
 # The small model for easy stages (query rewrite, follow-up condensing, web query, file descriptions)
-# on the "standard" profile. src/models.py picks the model for every stage from the machine at start
+# on the "large" profile (over 48 GB) or when named in RAG_STAGE_MODELS; under 48 GB every stage uses
+# CHAT_MODEL (measured: a fourth model made Ollama reload models). Not downloaded by install.sh. src/models.py picks the model for every stage from the machine at start
 # (RAG_MODEL_PROFILE, RAG_STAGE_MODELS override it; `python src/models.py` shows the plan).
 SMALL_MODEL = "qwen2.5:3b"
 # Parallel work (src/workers.py): "auto" sizes the CPU pool from the cores and the model-call pool
