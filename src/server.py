@@ -275,6 +275,16 @@ def quote_block(text: str) -> str:
 
 
 def format_result(result: dict) -> str:
+    text = _format_result(result)
+    flagged = result.get("flagged") or []
+    if flagged:
+        text += ("\n\n**Warning:** " + (f"{len(flagged)} passages" if len(flagged) > 1 else "a passage") +
+                 " found for this question speak to an AI instead of the reader (possible prompt injection) "
+                 "and were not used:\n" + "\n".join(f"- ({where(e)}) {e['quote'][:QUOTE_CHARS]}" for e in flagged))
+    return text
+
+
+def _format_result(result: dict) -> str:
     ev = result.get("evidence") or []
     status = result["status"]
     if status == "answered" and result.get("answer_mode") == "write":
@@ -432,7 +442,14 @@ def library_reply(kind: str) -> str:
 
 
 def respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
-    """The whole reply text for these messages, plus {tokens, status} for the log. Blocking."""
+    """The whole reply text for these messages, plus {tokens, status} for the log. Blocking.
+    Document and model text can carry Markdown images, links or HTML (a planted image makes the
+    chat window fetch an outside address), so the reply goes out with them as plain characters."""
+    text, info = _respond(messages, collection)
+    return rag.inert_markdown(text), info
+
+
+def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
     skill_text = skill_turn(messages, collection)
     if skill_text is not None:
         return skill_text, {"status": "skill", "tokens": 0}

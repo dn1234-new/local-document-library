@@ -34,6 +34,10 @@ def _load_pdf(path: Path) -> tuple[list[Document], int]:
             from pdf2image import convert_from_path
             image = convert_from_path(str(path), dpi=300, first_page=page_no, last_page=page_no)[0]
             d.page_content = pytesseract.image_to_string(image, lang="eng")
+            rows = _ocr_table_rows(pytesseract, image)
+            if rows:
+                d.page_content = d.page_content.rstrip() + "\n\n" + "\n".join(rows)
+                d.metadata["table_rows"] = len(rows)
             d.metadata["ocr"] = True
             ocr_pages += 1
         except Exception as exc:   # not installed, or the programs it needs are missing
@@ -45,6 +49,50 @@ def _load_pdf(path: Path) -> tuple[list[Document], int]:
     if TABLES:
         _add_table_rows(path, pages)
     return pages, ocr_pages
+
+
+_OCR_VALUE = re.compile(r"^[\s$€£(+-]*\d[\d,.\s%$€£)]*$")
+_OCR_TITLE = re.compile(r"^\s*table\s+\d+", re.I)
+
+
+def _ocr_table_rows(pytesseract, image) -> list[str]:
+    """Rows of the tables on a scanned page, as "title | label: value" lines (the format of
+    src/tables.py). OCR reads a table column by column, so "Head of household" and "23,625" end up
+    far apart in its text; here each number is paired with the label on the same line to its left,
+    and the nearest "Table N" line above names the table. A failure gives no rows."""
+    try:
+        from tables import SEP
+        d = pytesseract.image_to_data(image, lang="eng", output_type=pytesseract.Output.DICT)
+    except Exception:
+        return []
+    lines: dict = {}
+    for i, word in enumerate(d["text"]):
+        if not str(word).strip():
+            continue
+        e = lines.setdefault((d["block_num"][i], d["par_num"][i], d["line_num"][i]),
+                             {"words": [], "top": 10 ** 9, "bottom": 0, "left": 10 ** 9, "right": 0})
+        e["words"].append((d["left"][i], str(word)))
+        e["top"], e["bottom"] = min(e["top"], d["top"][i]), max(e["bottom"], d["top"][i] + d["height"][i])
+        e["left"], e["right"] = min(e["left"], d["left"][i]), max(e["right"], d["left"][i] + d["width"][i])
+    found = []
+    for (block, _, _), e in lines.items():
+        e["block"], e["text"] = block, " ".join(w for _, w in sorted(e["words"]))
+        e["y"], e["h"] = (e["top"] + e["bottom"]) / 2, e["bottom"] - e["top"]
+        found.append(e)
+    rows = []
+    for v in found:
+        value = v["text"].strip()
+        if not _OCR_VALUE.match(value) or not (len(value) >= 3 or any(c in value for c in "$,.%")):
+            continue
+        labels = [e for e in found if e["block"] != v["block"] and e["right"] < v["left"]
+                  and not _OCR_VALUE.match(e["text"]) and abs(e["y"] - v["y"]) < 0.7 * max(v["h"], e["h"])]
+        if not labels:
+            continue
+        label = max(labels, key=lambda e: e["right"])
+        titles = [e for e in found if _OCR_TITLE.match(e["text"]) and e["bottom"] <= label["top"]]
+        title = max(titles, key=lambda e: e["bottom"])["text"] if titles else "Table"
+        rows.append(f"{title}{SEP}{label['text'].strip()}: {value}")
+    return rows
 
 
 def _add_table_rows(path: Path, pages: list[Document]) -> None:

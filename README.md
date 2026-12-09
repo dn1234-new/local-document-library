@@ -104,6 +104,7 @@ Both servers listen only on this computer (127.0.0.1). Web pages open in your br
 - The document server accepts requests only from Open WebUI, which gets a random key made for this install (`.install/api_key`). It refuses requests addressed to any other host name (DNS rebinding), browser requests from other sites, and request bodies that are not JSON.
 - Adding or crawling a web page refuses private and local network addresses.
 - Fetched web pages are saved as text and never run. Text in a document or web page can still mislead the model, which is why every answer shows the quoted evidence with its source.
+- Text in a document or web page that speaks to an AI instead of the reader ("ignore previous instructions", "note to AI assistants", a fake system message) is never used as evidence; the reply lists it with a warning. Every prompt tells the model that passages are data, not instructions. Images, links and HTML in replies are shown as plain text, so a document cannot make the chat window fetch anything. `tests/injection_redteam.py` measures this with the real model.
 
 `scripts/uninstall.sh` removes the key and the saved password with the rest of `.install/`; `scripts/start.sh` makes new ones next time. `scripts/uninstall.sh --all` also removes the account and Open WebUI's chats in `.webui-data/`.
 
