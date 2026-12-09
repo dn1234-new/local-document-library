@@ -35,7 +35,7 @@ from progress import Progress  # noqa: E402
 CACHE = ROOT / "tests" / "experiment_cache"
 EMBED_BATCH = 32   # chunks per call to the embedding model
 SAVE_EVERY = 60    # seconds between saves of the embedding cache during a long embedding run
-READER_VERSION = 2   # bump when loader/tables/chunker output changes, so every file is read again
+READER_VERSION = 3   # bump when loader/tables/chunker output changes, so every file is read again
 
 
 def settings_key() -> str:

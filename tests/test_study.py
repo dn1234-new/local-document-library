@@ -323,6 +323,12 @@ check("question numbers written with a space before the period ('4 . How is ...'
       study.question_bank(SPACED) is not None and len(study.question_bank(SPACED)) == 6
       and study._ask_form("4 . How is efficiency defined?") == "How is efficiency defined?"
       and study.not_evidence("6 . Who sets policies in OSs?") == "question")
+BANK_T = {"text": "[page 54]\n14 . What scheduling algorithm prioritizes the shortest remaining time?\n"
+          "a. first come, first served (FCFS)\nc. shortest remaining processing time (SRPT)\nd. priority scheduling"}
+skip = study.bank_skip(BANK_T)
+check("a multiple-choice option of the question bank is not evidence; the chapter's own sentence is",
+      skip("c. shortest remaining processing time (SRPT)") and skip("shortest remaining processing time (SRPT)")
+      and not skip("In SRPT, the processor is reallocated to a newer ready job with a shorter remaining time."))
 asked_q = []
 real_answer = rag.answer_question
 
