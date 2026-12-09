@@ -38,7 +38,7 @@ The installer also adds a sample document (IRS Publication 501) to `data/` if yo
 
 **Install and uninstall are safe to repeat.** `scripts/install.sh` skips finished steps. Everything it creates stays inside this folder: Python 3.12 and the packages (via [uv](https://docs.astral.sh/uv/), downloaded into `.install/` if you don't have it), Open WebUI 0.13.5 in `.webui/`, and Open WebUI's data in `.webui-data/`. It never changes your shell profile, PATH or system Python. The only things outside the folder are Ollama and its two models.
 
-`scripts/uninstall.sh` removes all of that, including chat history in Open WebUI and the search index. It keeps your documents in `data/` and `collections/`. It keeps Ollama and the two models unless you add `--all`, and even then it removes Ollama only if the installer put it there. Delete the folder afterwards to remove the app completely.
+`scripts/uninstall.sh` first lists what it will remove and what it will keep, then asks before deleting anything (add `--yes` to skip the question). By default it removes the app's software, the search index and the logs, and keeps your documents in `data/` and `collections/`, your Open WebUI chat history in `.webui-data/`, and Ollama with its two models. Reinstalling picks the chat history up again. `scripts/uninstall.sh --all` is the complete removal: it also deletes the chat history and the two models, and Ollama itself if the installer put it there. Your documents are kept either way; delete the folder afterwards to remove everything.
 
 Requirements: macOS 14 (Sonoma) or newer, or Linux; `curl`; and about 16 GB of memory (the two models use about 13 GB while running; developed on a 32 GB Mac). Disk: several GB for Open WebUI and its dependencies (about 8 GB on Linux in our test; not yet measured on a Mac), plus about 12 GB for the models. Windows is untested. `scripts/install.sh --no-webui` skips Open WebUI if you only want the terminal, the MCP server or another chat client.
 
@@ -105,7 +105,7 @@ Both servers listen only on this computer (127.0.0.1). Web pages open in your br
 - Adding or crawling a web page refuses private and local network addresses.
 - Fetched web pages are saved as text and never run. Text in a document or web page can still mislead the model, which is why every answer shows the quoted evidence with its source.
 
-`scripts/uninstall.sh` removes the account, the key and Open WebUI's chats along with the rest of `.install/` and `.webui-data/`.
+`scripts/uninstall.sh` removes the key and the saved password with the rest of `.install/`; `scripts/start.sh` makes new ones next time. `scripts/uninstall.sh --all` also removes the account and Open WebUI's chats in `.webui-data/`.
 
 ## Status
 
