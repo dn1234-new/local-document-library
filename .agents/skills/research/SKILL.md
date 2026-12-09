@@ -1,6 +1,6 @@
 ---
 name: research
-description: Research a broad question across the user's documents and write a short report with quoted sources. Use when one answer is not enough, for example comparing rules, tracing a topic through several chapters, or listing everything the documents say about a subject.
+description: (Experimental) Research a broad question across the user's documents and write a short report with quoted sources. Use when one answer is not enough, for example comparing rules, tracing a topic through several chapters, or listing everything the documents say about a subject.
 metadata:
   rag-action: research
 ---
