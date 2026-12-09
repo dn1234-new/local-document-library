@@ -16,6 +16,7 @@ os.environ["RAG_TRACE"] = "0"
 os.environ["RAG_PARALLEL"] = "4"   # gatherers side by side, as on a Mac with OLLAMA_NUM_PARALLEL=4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import config  # noqa: E402
+config.RESEARCH_PARALLEL_PARTS = True
 import embedder  # noqa: E402
 import meter  # noqa: E402
 import rag  # noqa: E402
@@ -194,6 +195,13 @@ n_calls = len(log["stages"]) + len(log["asked"]) + len(log["graded"])
 check("token meter: every model call of the run is counted, gatherers' included",
       st["tokens"]["calls"] == n_calls, (st["tokens"]["calls"], n_calls))
 check("progress lines name the steps", any("Planning" in s for s in said) and any("Checking" in s for s in said), said)
+
+config.RESEARCH_PARALLEL_PARTS = False
+reset_fakes()
+research.run(lib, "How do refunds and cancellations work at the gym?")
+check("default: parts are searched one after another, in this thread",
+      log["threads"] == {threading.current_thread().name}, log["threads"])
+config.RESEARCH_PARALLEL_PARTS = True
 
 # ---------- 2. resume ----------
 reset_fakes()

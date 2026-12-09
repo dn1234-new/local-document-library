@@ -10,8 +10,8 @@ A plain Python coordinator (this file, no agent framework) decides who works whe
 
   1. Planner: splits the question into 2, 4 or 6 sub-questions (quick / standard / deep). A question
      that asks for one fact is not split: it is answered the normal way.
-  2. Gatherers: one per sub-question, side by side on the model slots Ollama serves at once
-     (src/workers.py). Each runs the normal answer pipeline (search, self-check) and hands back
+  2. Gatherers: one per sub-question, one after another (side by side with
+     RAG_RESEARCH_PARALLEL_PARTS=1; see config.py for why that is off). Each runs the normal answer pipeline (search, self-check) and hands back
      only document quotes with file and page, never its own prose.
   3. Analyst: reads all quotes and lists where they agree, where they disagree, and what the
      question asks that no quote answers. Each gap becomes one more search (at most 2), and a gap
@@ -422,6 +422,13 @@ def _all_gathered(state: dict) -> list[dict]:
 
 # ---------- coordinator ----------
 
+def _map_parts(fn, parts: list) -> list:
+    """Gatherers side by side (config.RESEARCH_PARALLEL_PARTS) or one after another."""
+    if config.RESEARCH_PARALLEL_PARTS:
+        return workers.map_llm(fn, parts)
+    return [fn(p) for p in parts]
+
+
 def run(lib, question: str, depth: str | None = None, collection: str | None = None,
         folder_for=None, progress=None, run_id: str | None = None) -> dict:
     """Research a question over a library.Library. Returns the state, with "report" (Markdown),
@@ -471,10 +478,10 @@ def run(lib, question: str, depth: str | None = None, collection: str | None = N
             say("Parts:\n" + "\n".join(f"  {i + 1}. {q}" for i, q in enumerate(p["questions"])))
 
         if "gather" not in steps:
-            say(f"Searching the documents for {len(state['parts'])} part(s), "
-                f"{min(len(state['parts']), workers.model_slots())} at a time...")
+            at_once = min(len(state['parts']), workers.model_slots()) if config.RESEARCH_PARALLEL_PARTS else 1
+            say(f"Searching the documents for {len(state['parts'])} part(s), {at_once} at a time...")
             with tracer.span("research_gather", parts=len(state["parts"])) as sp:
-                steps["gather"] = workers.map_llm(gather_one, state["parts"])
+                steps["gather"] = _map_parts(gather_one, state["parts"])
                 sp["traces"] = [g.get("trace_id") for g in steps["gather"]]
             for g in steps["gather"]:
                 _add_quotes(state, g["question"], g.get("quotes") or [])
@@ -503,7 +510,7 @@ def run(lib, question: str, depth: str | None = None, collection: str | None = N
                 if gaps:
                     say(f"Searching for {len(gaps)} gap(s)...")
                 with tracer.span("research_gaps", gaps=len(gaps)):
-                    steps["gather_gaps"] = workers.map_llm(gather_one, gaps)
+                    steps["gather_gaps"] = _map_parts(gather_one, gaps)
                 for g in steps["gather_gaps"]:
                     _add_quotes(state, g["question"], g.get("quotes") or [])
                 save(state)

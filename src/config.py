@@ -74,6 +74,11 @@ RESEARCH_DEPTH = os.environ.get("RAG_RESEARCH_DEPTH", "standard").strip().lower(
 RESEARCH_WEB = os.environ.get("RAG_RESEARCH_WEB", "1") != "0"
 RESEARCH_MAX_CALLS = 150       # model calls per research run
 RESEARCH_MAX_SECONDS = 900     # time per research run
+# Search the parts side by side (1) or one after another (0, the default). Side by side, the parts are
+# at different steps at once, so Ollama needs the chat model, the grader and the embedding model loaded
+# together with all their parallel slots; on a 32 GB Mac (2026-12-09) that did not fit, Ollama kept
+# swapping models and the run stalled. One after another, each part's own checks still run side by side.
+RESEARCH_PARALLEL_PARTS = os.environ.get("RAG_RESEARCH_PARALLEL_PARTS", "0") == "1"
 MAX_REWRITES = 1          # how many times the query may be rewritten before asking the user
 MAX_CONTEXT_CHUNKS = 12   # cap on chunks searched for sentences, including neighbours
 
