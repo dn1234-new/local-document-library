@@ -67,6 +67,18 @@ def current() -> dict | None:
     return _get()
 
 
+@contextmanager
+def separate():
+    """Inside this block, start()/finish() make a trace of their own; the trace that was open
+    before (if any) is open again after. Research runs (src/research.py) trace each sub-question
+    as its own record, linked to the run, while the run itself is one more record."""
+    saved = _get()
+    try:
+        yield
+    finally:
+        _set(saved)
+
+
 def annotate(**attrs) -> None:
     """Add top-level fields to the current trace (no-op when there is none)."""
     if _get() is not None:

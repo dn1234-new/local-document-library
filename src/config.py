@@ -65,6 +65,15 @@ TOP_K = 5                 # chunks retrieved per query
 SELF_CORRECT = os.environ.get("RAG_SELF_CORRECT", "1") != "0"
 SELF_CORRECT_REWRITES = 2      # query rewrites allowed when self-correcting
 SELF_CORRECT_MAX_CALLS = 12    # model calls per question; optional steps are skipped past this
+# Multi-agent research (src/research.py, `/research <question>`): a planner splits the question,
+# gatherers search for each part side by side, an analyst finds agreements, conflicts and gaps,
+# a writer writes a report from the quotes, and a checker keeps only sentences the quotes support.
+# Depth: quick / standard / deep = 2 / 4 / 6 parts. RAG_RESEARCH_WEB=0: no web search for gaps
+# (also off when RAG_AUTO_WEB=0). Past the limits, optional steps (analyst, gap search, web) are skipped.
+RESEARCH_DEPTH = os.environ.get("RAG_RESEARCH_DEPTH", "standard").strip().lower()
+RESEARCH_WEB = os.environ.get("RAG_RESEARCH_WEB", "1") != "0"
+RESEARCH_MAX_CALLS = 150       # model calls per research run
+RESEARCH_MAX_SECONDS = 900     # time per research run
 MAX_REWRITES = 1          # how many times the query may be rewritten before asking the user
 MAX_CONTEXT_CHUNKS = 12   # cap on chunks searched for sentences, including neighbours
 

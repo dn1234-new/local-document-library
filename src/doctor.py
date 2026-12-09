@@ -43,6 +43,13 @@ STEP_CODE = {
     "grade_relevance": ("selfcheck", "grade_relevance"),
     "grade_useful": ("selfcheck", "grade_useful"),
     "regenerate": ("selfcheck", "write_checked"),
+    "research_plan": ("research", "plan"),
+    "research_gather": ("research", "gather"),
+    "research_analyze": ("research", "analyze"),
+    "research_gaps": ("research", "run"),
+    "research_web": ("research", "_web_gaps"),
+    "research_write": ("research", "write"),
+    "research_check": ("research", "check"),
 }
 
 

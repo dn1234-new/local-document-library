@@ -138,4 +138,39 @@ def library(request: str, ctx: Context) -> Reply:
     return Reply(note + f"\nSearched from the next question. `/library undo {folder.name}` reverses it.", reload=True)
 
 
-ACTIONS = {"ask_documents": ask_documents, "study_guide": study_guide, "library": library, "web_import": library}
+# ---------- /research ----------
+
+RESEARCH_HELP = """/research <question>                 a short report from your documents, every sentence checked against quotes
+/research quick|standard|deep <question>   2, 4 or 6 sub-questions (standard unless RAG_RESEARCH_DEPTH says otherwise)
+/research @<collection> <question>   search only that collection
+/research resume <run id>            finish a run that stopped
+/research list                       earlier runs
+Takes a few minutes (several searches and model calls). Reports are saved in research/<run id>/report.md."""
+
+
+def research(request: str, ctx: Context) -> Reply:
+    import research as rs
+    text = request.strip()
+    if not text or text.lower() in ("help", "?"):
+        return Reply(RESEARCH_HELP)
+    if text.lower() == "list":
+        return Reply("\n".join(rs.runs()[:20]) or "No research runs yet.")
+    req = rs.parse_request(text)
+    lib = ctx.get_library()
+    try:
+        if "resume" in req:
+            state = rs.run(lib, "", run_id=req["resume"], folder_for=_folder, progress=ctx.progress)
+        else:
+            if not req["question"]:
+                return Reply(RESEARCH_HELP)
+            names = getattr(lib, "indexes", {})
+            collection = req["collection"] or (ctx.collection if ctx.collection in names else None)
+            question = req["question"]
+            state = rs.run(lib, question, depth=req["depth"], collection=collection, folder_for=_folder,
+                           progress=ctx.progress)
+    except (FileNotFoundError, ValueError) as err:
+        return Reply(f"Research could not start: {err}")
+    return Reply(state["report"] + f"\n\nReport file: {state['path']}", reload=state["reload"])
+
+
+ACTIONS = {"research": research, "ask_documents": ask_documents, "study_guide": study_guide, "library": library, "web_import": library}

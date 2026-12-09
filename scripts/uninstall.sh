@@ -65,6 +65,7 @@ printf '  %s\n' "${plan[@]}"
 echo "It will keep:"
 [ -d data ] && echo "  your documents in data/"
 [ -d collections ] && echo "  your documents in collections/"
+[ -d research ] && echo "  your research reports in research/"
 if [ "$ALL" = 0 ]; then
   [ -e "$CHATS" ] && echo "  your Open WebUI chat history in $CHATS/"
   [ -n "$OLLAMA" ] && echo "  Ollama and its models ($MODELS)"
