@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (CHAT_MODEL, CHAT_NUM_CTX, EMBED_MODEL, GRADE_MODEL, KEEP_ALIVE, OLLAMA_URL,  # noqa: E402
-                    SELF_CORRECT, WARMUP)
+from config import CHAT_NUM_CTX, EMBED_MODEL, KEEP_ALIVE, OLLAMA_URL, WARMUP  # noqa: E402
+import models  # noqa: E402
 
 
 def warm(quiet: bool = False) -> dict:
@@ -27,22 +27,18 @@ def warm(quiet: bool = False) -> dict:
         out[EMBED_MODEL] = round(time.perf_counter() - t, 2)
     except Exception as exc:   # noqa: BLE001
         out[EMBED_MODEL] = f"failed: {type(exc).__name__}: {exc}"
-    try:
-        from langchain_ollama import ChatOllama
-        t = time.perf_counter()
-        ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_URL, temperature=0, num_predict=1,
-                   keep_alive=KEEP_ALIVE, num_ctx=CHAT_NUM_CTX).invoke("Reply with OK.")
-        out[CHAT_MODEL] = round(time.perf_counter() - t, 2)
-    except Exception as exc:   # noqa: BLE001
-        out[CHAT_MODEL] = f"failed: {type(exc).__name__}: {exc}"
-    if SELF_CORRECT and GRADE_MODEL and GRADE_MODEL != CHAT_MODEL:   # the support checker (src/selfcheck.py)
+    if not quiet:
+        models.announce()
+    # Every chat model in the plan (src/models.py): large, small, support checker.
+    for model in models.all_models():
         try:
+            from langchain_ollama import ChatOllama
             t = time.perf_counter()
-            ChatOllama(model=GRADE_MODEL, base_url=OLLAMA_URL, temperature=0, num_predict=1,
-                       keep_alive=KEEP_ALIVE, num_ctx=CHAT_NUM_CTX).invoke("Document: warm up\nClaim: warm up")
-            out[GRADE_MODEL] = round(time.perf_counter() - t, 2)
+            ChatOllama(model=model, base_url=OLLAMA_URL, temperature=0, num_predict=1,
+                       keep_alive=KEEP_ALIVE, num_ctx=CHAT_NUM_CTX).invoke("Reply with OK.")
+            out[model] = round(time.perf_counter() - t, 2)
         except Exception as exc:   # noqa: BLE001
-            out[GRADE_MODEL] = f"failed: {type(exc).__name__}: {exc}"
+            out[model] = f"failed: {type(exc).__name__}: {exc}"
     if not quiet:
         for model, r in out.items():
             print(f"[warmup] {model}: " + (f"loaded in {r} s" if isinstance(r, float) else r)

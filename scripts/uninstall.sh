@@ -28,7 +28,7 @@ done
 
 CHATS=.webui-data
 OLLAMA="$(command -v ollama || cat "$STATE/ollama_path" 2>/dev/null || true)"
-MODELS="$(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL|GRADE_MODEL) = "([^"]*)".*/\2/p' src/config.py | tr '\n' ' ')"
+MODELS="$(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL|SMALL_MODEL|GRADE_MODEL) = "([^"]*)".*/\2/p' src/config.py | tr '\n' ' ')"
 OLLAMA_HOW=""
 [ -f "$MANIFEST" ] && OLLAMA_HOW="$(awk '$1 == "ollama" {print $2; exit}' "$MANIFEST")"
 

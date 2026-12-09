@@ -154,7 +154,9 @@ fake(relevant=[], writes=[ONE])
 r = rag.answer_question(ix, "How long do refunds take?")
 check("no relevant passage on every attempt: up to SELF_CORRECT_REWRITES rewrites, then unsure",
       r["status"] == "unsure" and r["rewrites"] == config.SELF_CORRECT_REWRITES, (r["status"], r["rewrites"]))
-rewrites = [p for s, p in prompts if s == "rewrite"]
+rewrites = [p for s, p in prompts if s in ("rewrite", "rewrite_large")]
+check("cascade: the first rewrite is the 'rewrite' stage, the second runs as 'rewrite_large'",
+      [s for s, _ in prompts if s.startswith("rewrite")] == ["rewrite", "rewrite_large"], [s for s, _ in prompts])
 check("the first rewrite prompt is unchanged; the second lists the queries already tried",
       "already tried" not in rewrites[0] and "already tried" in rewrites[1] and "refund rules" in rewrites[1], rewrites)
 

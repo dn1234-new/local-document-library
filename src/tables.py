@@ -153,19 +153,52 @@ def page_table_lines(page, page_text: str) -> list[str]:
     return out
 
 
+def _table_range(job: tuple) -> dict[int, list[str]]:
+    """Rows of pages [start, end) of one PDF. Runs in a worker process (src/workers.py)."""
+    import pdfplumber
+    path, start, end, texts = job
+    out: dict[int, list[str]] = {}
+    with pdfplumber.open(str(path)) as pdf:
+        for i in range(start, min(end, len(pdf.pages))):
+            lines = page_table_lines(pdf.pages[i], texts.get(i, ""))
+            if lines:
+                out[i] = lines
+    return out
+
+
+PAGES_PER_JOB = 8   # pages handed to a worker at a time: small enough to balance, large enough to pay
+
+
 def read_tables(path, page_texts: dict[int, str]) -> dict[int, list[str]]:
-    """{page index from 0: [row lines]} for a PDF. page_texts: pypdf's text per page index."""
+    """{page index from 0: [row lines]} for a PDF. page_texts: pypdf's text per page index.
+    Pages are independent, so with several CPU workers (src/workers.py) each reads a range of pages
+    in its own process; the result is the same as reading them in order."""
     import pdfplumber   # imported here so the rest of the RAG works without it
 
     import os
     from progress import Progress
+    import workers
 
-    result: dict[int, list[str]] = {}
     with pdfplumber.open(str(path)) as pdf:
-        progress = Progress(f"Reading tables in {os.path.basename(str(path))}", len(pdf.pages), "pages")
-        for i, page in enumerate(pdf.pages):
-            lines = page_table_lines(page, page_texts.get(i, ""))
-            if lines:
-                result[i] = lines
-            progress.update(i + 1)
-    return result
+        n = len(pdf.pages)
+    progress = Progress(f"Reading tables in {os.path.basename(str(path))}", n, "pages")
+    n_workers = min(workers.cpu_workers(), max(1, n // PAGES_PER_JOB))
+    ranges = workers.split(n, max(1, -(-n // PAGES_PER_JOB)))
+    jobs = [(str(path), a, b, {i: page_texts.get(i, "") for i in range(a, b)}) for a, b in ranges]
+    result: dict[int, list[str]] = {}
+    done = 0
+    if n_workers <= 1:
+        for job in jobs:
+            result.update(_table_range(job))
+            done += job[2] - job[1]
+            progress.update(done)
+        return result
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    with ProcessPoolExecutor(max_workers=n_workers) as pool:
+        futures = {pool.submit(_table_range, job): job for job in jobs}
+        for f in as_completed(futures):
+            result.update(f.result())
+            job = futures[f]
+            done += job[2] - job[1]
+            progress.update(done)
+    return dict(sorted(result.items()))

@@ -3,7 +3,15 @@ import os
 from pathlib import Path
 
 EMBED_MODEL = "qwen3-embedding:4b"   # best retrieval on the 70-question set
-CHAT_MODEL = "qwen2.5:14b"           # every chat step: write/check answers, pick passages, rewrite queries, follow-ups, study guide, web query
+CHAT_MODEL = "qwen2.5:14b"           # the large model: writing and checking answers, picking passages, study guide, tutor
+# The small model for easy stages (query rewrite, follow-up condensing, web query, file descriptions)
+# on the "standard" profile. src/models.py picks the model for every stage from the machine at start
+# (RAG_MODEL_PROFILE, RAG_STAGE_MODELS override it; `python src/models.py` shows the plan).
+SMALL_MODEL = "qwen2.5:3b"
+# Parallel work (src/workers.py): "auto" sizes the CPU pool from the cores and the model-call pool
+# from Ollama's OLLAMA_NUM_PARALLEL; 1 = everything one at a time; a number fixes both pools.
+PARALLEL = os.environ.get("RAG_PARALLEL", "auto")
+
 # Self-correcting answers (src/selfcheck.py). Support check by a different model than the writer, so
 # the writer's blind spots are not repeated by its judge. bespoke-minicheck is a 7B fact-checking
 # model (InternLM 2.5 base, license CC BY-NC 4.0: non-commercial use). Downloaded by install.sh.

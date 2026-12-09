@@ -40,12 +40,15 @@ import hashlib
 import json
 import re
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
 from langchain_ollama import ChatOllama
 
 import config
+import models
+import workers
 from config import (ANSWER_MODE, GRADE_MODEL, SELF_CORRECT_REWRITES, WRITE_MAX_SENTENCES, CHAT_MODEL, CHAT_NUM_CTX, CLARIFY_MARGIN, EMBED_MODEL, EVIDENCE_COUNT, KEEP_ALIVE, MAX_CONTEXT_CHUNKS,
                     MAX_REWRITES, MIN_SIMILARITY, STORE, OLLAMA_URL, PICK_CONTEXT, PICK_FROM, KEYWORD_UNITS, RRF_K, TOP_K,
                     prefixes_for)
@@ -104,17 +107,23 @@ _recent_queries: dict[str, object] = {}   # text -> vector of the last few quest
 RECENT_QUERIES = 4
 
 
+_query_lock = threading.Lock()
+_unit_lock = threading.Lock()
+
+
 def embed_query(text: str):
     """The question's vector, timed as its own step in the trace. Routing, search and sentence
     scoring all ask for the same question's vector (and a rewrite adds a second query): the last
     few are kept, so each text costs one Ollama call."""
-    if text in _recent_queries:
-        return np.array(_recent_queries[text], copy=True)
+    with _query_lock:
+        if text in _recent_queries:
+            return np.array(_recent_queries[text], copy=True)
     with tracer.span("embed_query"):
         vec = _embed_query(text)
-    _recent_queries[text] = np.array(vec, copy=True)
-    while len(_recent_queries) > RECENT_QUERIES:
-        _recent_queries.pop(next(iter(_recent_queries)))
+    with _query_lock:
+        _recent_queries[text] = np.array(vec, copy=True)
+        while len(_recent_queries) > RECENT_QUERIES:
+            _recent_queries.pop(next(iter(_recent_queries)))
     return vec
 
 
@@ -214,6 +223,12 @@ class Index:
     def unit_vectors(self, texts: list[str]) -> np.ndarray:
         """Embed sentence units, reusing cached vectors. Returns normalised rows."""
         keys = [hashlib.sha1(t.encode("utf-8")).hexdigest() for t in texts]
+        with _unit_lock:   # study questions can be answered side by side (src/workers.py)
+            self._embed_missing(keys, texts)
+        mat = np.stack([self._unit_vecs[k] for k in keys]).astype(np.float32)
+        return mat / np.linalg.norm(mat, axis=1, keepdims=True)
+
+    def _embed_missing(self, keys: list[str], texts: list[str]) -> None:
         missing = [(k, t) for k, t in zip(keys, texts) if k not in self._unit_vecs]
         if missing:
             prefix = prefixes_for(EMBED_MODEL)["document"]
@@ -223,8 +238,6 @@ class Index:
             CACHE.mkdir(parents=True, exist_ok=True)
             np.savez(self._unit_path, keys=np.array(list(self._unit_vecs)),
                      vectors=np.stack(list(self._unit_vecs.values())))
-        mat = np.stack([self._unit_vecs[k] for k in keys]).astype(np.float32)
-        return mat / np.linalg.norm(mat, axis=1, keepdims=True)
 
     def keyword_scores(self, question: str) -> np.ndarray:
         """BM25 score of every unit in all_units for the question."""
@@ -291,6 +304,7 @@ def open_collection(data_dir: str, store_name: str | None = None) -> "Index":
     config.STORE = "memory": every file is read, chunked and looked up in the embedding cache.
     "lancedb": the store is synced first (only new or changed files are read,
     see ingest.py), then chunks and vectors come from the store and searches go to it."""
+    models.announce()
     settings = load_collection(data_dir)
     configure(settings)
     store = None
@@ -506,8 +520,8 @@ def _is_true(v) -> bool:
 
 def check_support(claim: str, cited: list[tuple[int, str]]) -> bool:
     """Do the cited passages ([(number, text)]) state the claim? With self-correction on, a different
-    model (config.GRADE_MODEL) judges, so the writer does not grade its own work; else the chat model."""
-    if config.SELF_CORRECT and GRADE_MODEL and not _GRADER["missing"]:
+    model (config.GRADE_MODEL, the "support_grader" stage of src/models.py) judges, so the writer does not grade its own work; else the chat model."""
+    if config.SELF_CORRECT and models.plan()["check"] and not _GRADER["missing"]:
         verdict = ask_grader("\n\n".join(t for _, t in cited), claim)
         if verdict is not None:
             return verdict
@@ -521,7 +535,8 @@ _GRADER = {"missing": False, "warned": False}
 def ask_grader(document: str, claim: str) -> bool | None:
     """One call to the fact-checking model (bespoke-minicheck format: Document / Claim, answer Yes or No).
     None if the model cannot be used (not downloaded): the chat model checks instead, with a warning once."""
-    llm = ChatOllama(model=GRADE_MODEL, base_url=OLLAMA_URL, temperature=0, num_predict=3, keep_alive=KEEP_ALIVE,
+    grader = models.for_stage("support_grader")
+    llm = ChatOllama(model=grader, base_url=OLLAMA_URL, temperature=0, num_predict=3, keep_alive=KEEP_ALIVE,
                      num_ctx=CHAT_NUM_CTX)
     try:
         reply = llm.invoke(f"Document: {document}\nClaim: {claim}")
@@ -531,10 +546,10 @@ def ask_grader(document: str, claim: str) -> bool | None:
         if _GRADER["warned"]:
             return None
         _GRADER["warned"] = True
-        print(f"[selfcheck] grader {GRADE_MODEL} unavailable ({type(exc).__name__}: {str(exc)[:120]}); "
-              f"the chat model checks support instead. Fix: ollama pull {GRADE_MODEL}", file=sys.stderr, flush=True)
+        print(f"[selfcheck] grader {grader} unavailable ({type(exc).__name__}: {str(exc)[:120]}); "
+              f"the chat model checks support instead. Fix: ollama pull {grader}", file=sys.stderr, flush=True)
         return None
-    meter.record("support_grader", reply)
+    meter.record("support_grader", reply, model=grader)
     return str(reply.content).strip().lower().startswith("yes")
 
 
@@ -557,6 +572,7 @@ def write_answer(question: str, shortlist: list[dict], extra: str = "") -> dict:
     if not isinstance(raw, list) or irrelevant:
         return out
     with tracer.span("support", sentences=len(raw[:WRITE_MAX_SENTENCES])) as sp:
+        found = []   # [text, cites, why]; the model check runs only where the cheap checks pass
         for item in raw[:WRITE_MAX_SENTENCES]:
             if not isinstance(item, dict):
                 continue
@@ -565,13 +581,20 @@ def write_answer(question: str, shortlist: list[dict], extra: str = "") -> dict:
             if not text:
                 continue
             why = None
-            passages = [shortlist[c - 1]["text"] for c in cites]
             if not cites:
                 why = "cites no passage"
-            elif not numbers_supported(text, passages):
+            elif not numbers_supported(text, [shortlist[c - 1]["text"] for c in cites]):
                 why = "a number is not in the cited passages"
-            elif not check_support(text, [(c, shortlist[c - 1]["text"]) for c in cites]):
-                    why = "the cited passages do not state it"
+            found.append([text, cites, why])
+        # Each sentence's support check is independent: they run side by side when Ollama serves
+        # more than one request at once (src/workers.py), in order otherwise.
+        todo = [f for f in found if f[2] is None]
+        verdicts = workers.map_llm(
+            lambda f: check_support(f[0], [(c, shortlist[c - 1]["text"]) for c in f[1]]), todo)
+        for f, ok in zip(todo, verdicts):
+            if not ok:
+                f[2] = "the cited passages do not state it"
+        for text, cites, why in found:
             if why:
                 out["dropped"].append({"text": text, "cites": cites, "why": why})
                 continue
@@ -584,11 +607,13 @@ def write_answer(question: str, shortlist: list[dict], extra: str = "") -> dict:
 
 
 def ask(prompt: str, stage: str = "chat") -> str:
-    """One chat call. `stage` names the step in the token meter (pick, rewrite, judge...)."""
-    llm = ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_URL, temperature=0, format="json", keep_alive=KEEP_ALIVE,
+    """One chat call. `stage` names the step in the token meter (pick, rewrite, judge...) and picks
+    the model that runs it (src/models.py)."""
+    model = models.for_stage(stage)
+    llm = ChatOllama(model=model, base_url=OLLAMA_URL, temperature=0, format="json", keep_alive=KEEP_ALIVE,
                      num_ctx=CHAT_NUM_CTX)
     reply = llm.invoke(prompt)
-    meter.record(stage, reply)
+    meter.record(stage, reply, model=model)
     return reply.content
 
 
@@ -637,6 +662,7 @@ def _trace_step(query: str, hits: list[int], units: list[dict], index: Index) ->
 def answer_question(index: Index, question: str, extra_context: str | None = None) -> dict:
     """Answer one question. The result carries "tokens": what the chat model read and wrote."""
     meter.reset()
+    tracer.annotate(models=models.summary())   # which model ran each stage, for comparing machines
     configure(index.settings)   # this collection's condition groups (several collections can be open)
     result = _answer_question(index, question, extra_context)
     result["tokens"] = meter.snapshot()
@@ -750,8 +776,12 @@ def _answer_question(index: Index, question: str, extra_context: str | None = No
             # Later rewrites are told what was already searched, so they try other words.
             seen = "Queries already tried (try different words): " + "; ".join(tried) + "\n" if len(tried) > 1 else ""
             with tracer.span("rewrite") as sp:
+                # Cascade: the first rewrite runs on the stage's model (small on most profiles); if its
+                # query still found nothing, the next rewrite runs on the large model.
+                stage = "rewrite" if rewrites == 1 else "rewrite_large"
                 query = parse(ask(REWRITE_PROMPT.format(question=question, about=index.about_for(hits), tried=seen),
-                                  stage="rewrite")).get("query", question)
+                                  stage=stage)).get("query", question)
+                sp["model"] = models.for_stage(stage)
                 sp["query"] = query
             if budget is not None:
                 budget.spend()
