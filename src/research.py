@@ -446,6 +446,11 @@ def run(lib, question: str, depth: str | None = None, collection: str | None = N
         result["collection"] = scope
         return result
 
+    def gather_one(q):
+        g = gather(answer_fn, q, state["run_id"])
+        say(f"  {g['status']} in {g['seconds']} s, {len(g.get('quotes') or [])} quote(s): {q[:70]}")
+        return g
+
     t0, calls0 = time.time(), 0
     meter.reset()
     tracer.start(question, research_run=state["run_id"], depth=depth, collection=scope)
@@ -469,7 +474,7 @@ def run(lib, question: str, depth: str | None = None, collection: str | None = N
             say(f"Searching the documents for {len(state['parts'])} part(s), "
                 f"{min(len(state['parts']), workers.model_slots())} at a time...")
             with tracer.span("research_gather", parts=len(state["parts"])) as sp:
-                steps["gather"] = workers.map_llm(lambda q: gather(answer_fn, q, state["run_id"]), state["parts"])
+                steps["gather"] = workers.map_llm(gather_one, state["parts"])
                 sp["traces"] = [g.get("trace_id") for g in steps["gather"]]
             for g in steps["gather"]:
                 _add_quotes(state, g["question"], g.get("quotes") or [])
@@ -498,7 +503,7 @@ def run(lib, question: str, depth: str | None = None, collection: str | None = N
                 if gaps:
                     say(f"Searching for {len(gaps)} gap(s)...")
                 with tracer.span("research_gaps", gaps=len(gaps)):
-                    steps["gather_gaps"] = workers.map_llm(lambda q: gather(answer_fn, q, state["run_id"]), gaps)
+                    steps["gather_gaps"] = workers.map_llm(gather_one, gaps)
                 for g in steps["gather_gaps"]:
                     _add_quotes(state, g["question"], g.get("quotes") or [])
                 save(state)

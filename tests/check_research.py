@@ -51,6 +51,11 @@ def coverage(text: str, facts: list[list[str]]) -> float | None:
 
 
 def main() -> None:
+    import faulthandler
+    OUT.parent.mkdir(exist_ok=True)
+    # Every 5 minutes, where each thread is (a stuck run can then be diagnosed from this file).
+    stacks = (ROOT / "logs" / "research_stacks.txt").open("w")
+    faulthandler.dump_traceback_later(300, repeat=True, file=stacks)
     import check_selfcheck
     check_selfcheck.setup(sys.argv[1] if len(sys.argv) > 1 else None)
     import research
@@ -71,7 +76,7 @@ def main() -> None:
         b_shown = b_answer + " " + " ".join(e.get("quote", "") for e in b.get("evidence") or [])
         print(f"[{n}/{len(questions)}] research...", flush=True)
         t = time.time()
-        st = research.run(lib, q["question"], depth="standard")
+        st = research.run(lib, q["question"], depth="standard", progress=lambda m: print("    " + m, flush=True))
         r_secs = round(time.time() - t, 1)
         sents = [s["text"] for sec in (st["steps"].get("check") or {}).get("sections", []) for s in sec["sentences"]]
         if st.get("mode") == "single":
