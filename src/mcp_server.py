@@ -96,8 +96,6 @@ def compact(result: dict) -> dict:
     if status == "answered" and result.get("answer_mode") == "write":
         out["answer"] = result["answer"]
         out["answer_note"] = "Written by the local model from the evidence below; each sentence was checked against it."
-        if result.get("partial"):
-            out["answer_note"] += " It answers only part of the question."
         out["evidence"] = [{**_where(e), "quote": e["quote"]} for e in ev if e.get("cited")]
         others = [{**_where(e), "quote": e["quote"][:QUOTE_CHARS]} for e in ev if not e.get("cited")][:MAX_OTHERS]
         if others:

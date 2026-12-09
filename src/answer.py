@@ -36,8 +36,6 @@ def show(result):
         dropped = result.get("written", {}).get("dropped") or []
         if dropped:
             print(f"\n{len(dropped)} sentence(s) left out because the passages do not support them.")
-        if result.get("partial"):
-            print("\nNote: this answers only part of the question; the documents found do not cover the rest.")
         if result.get("polarity_differs"):
             print("\nNote: the passages disagree (some say NOT or no). Please read them before relying on the answer.")
         if others:

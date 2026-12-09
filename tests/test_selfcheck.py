@@ -167,7 +167,8 @@ check("pipeline: the loop's grades are in the trace", r["trace"][0].get("selfche
 try:
     import server
     text = server.format_result(r)
-    check("the chat window shows the partial-answer note", "only part of the question" in text, text)
+    check("the chat window does not show a partial-answer note (the grade proved unreliable)",
+          "only part of the question" not in text and text.startswith("Refunds are paid"), text)
 except ImportError as exc:
     print(f"SKIP  chat server format ({exc})")
 

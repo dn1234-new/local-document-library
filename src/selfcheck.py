@@ -11,7 +11,9 @@ before answering), done here with prompts instead of a retrained model:
   3. Regenerate: if a sentence failed the check, the writer tries once more, told which sentences
      failed and why. The better of the two attempts is kept.
   4. Grade usefulness: one call asks whether the answer gives what the question asks for
-     (yes / partly / no). "no" counts as no match (query rewrite); "partly" is shown with a note.
+     (yes / partly / no). "no" counts as no match (query rewrite). "partly" is only recorded in the
+     trace and the result: on the 2026-12-09 Mac run it marked 11 of 25 OpenStax answers, most of
+     them complete, so it is not shown to the user.
 
 A budget (config.SELF_CORRECT_MAX_CALLS) caps the model calls per question. When it runs out,
 optional steps are skipped in the safe direction: keep all passages, keep the first attempt,

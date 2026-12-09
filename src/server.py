@@ -294,8 +294,6 @@ def _format_result(result: dict) -> str:
         dropped = (result.get("written") or {}).get("dropped") or []
         if dropped:
             out += [f"_{len(dropped)} sentence(s) left out because the passages do not support them._"]
-        if result.get("partial"):
-            out += ["", "**Note:** this answers only part of the question; the documents found do not cover the rest."]
         if result.get("polarity_differs"):
             out += ["", "**Note:** some close passages say NOT or no. Please read them before relying on this answer."]
         others = [e for e in ev if not e.get("cited")][:OTHERS]
