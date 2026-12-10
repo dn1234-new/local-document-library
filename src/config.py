@@ -46,6 +46,12 @@ AUTO_WEB_PAGES = 3          # at most this many pages added per question
 # Tables (#4): pdfplumber reads each PDF table and adds one line per row, with the column
 # headers, after pypdf's page text (src/tables.py). RAG_TABLES=0 = pypdf text only (for A/B tests).
 TABLES = os.environ.get("RAG_TABLES", "1") != "0"
+# Give pdfplumber only the pages whose drawn shapes could form a ruled table (tables.may_have_table);
+# the table rows come out the same, much faster. RAG_TABLE_PREFILTER=0 reads every page.
+TABLE_PREFILTER = os.environ.get("RAG_TABLE_PREFILTER", "1") != "0"
+# Text of PDF pages: "pypdf" (the reader so far) or "pdfium" (pypdfium2, about 10 times faster;
+# its text differs a little, so a change means reading every file again).
+PDF_TEXT = os.environ.get("RAG_PDF_TEXT", "pypdf").strip().lower()
 
 # Vector store (#5): where chunks and vectors are kept between starts (src/store.py).
 # "lancedb" = a database in STORE_DIR, updated only for new or changed files (src/ingest.py);
