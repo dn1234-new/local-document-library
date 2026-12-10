@@ -21,6 +21,7 @@ Search is cosine similarity, best first. LanceDB without an ANN index searches e
 vector (exact), so results match the memory index; tests/test_store.py checks that.
 """
 import json
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -108,7 +109,13 @@ class LanceStore(Store):
         q = self.table.search(_unit(query_vec).tolist()).distance_type("cosine").limit(k)
         if files:
             q = q.where("file IN (" + ", ".join(self._quote(f) for f in files) + ")")
-        return [r["id"] for r in q.select(["id", "_distance"]).to_list()]
+        # One search at a time: research gatherers search side by side (src/workers.py), and a
+        # search takes milliseconds, so this costs nothing and avoids sharing the table across threads.
+        with _search_lock:
+            return [r["id"] for r in q.select(["id", "_distance"]).to_list()]
+
+
+_search_lock = threading.Lock()
 
 
 def open_store(kind: str, folder: Path) -> Store:

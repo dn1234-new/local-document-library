@@ -48,6 +48,8 @@ import meter  # noqa: E402
 import project as projects  # noqa: E402
 from headers import _line_key, repeated_lines, trim_headers  # noqa: E402,F401
 import rag  # noqa: E402
+import models  # noqa: E402
+import workers  # noqa: E402
 import tracer  # noqa: E402
 import config  # noqa: E402
 from config import CHAT_MODEL, EMBED_MODEL  # noqa: E402
@@ -549,7 +551,7 @@ def check(index, file: str, pages, got: dict) -> dict:
 
 def _key(file: str, t: dict) -> str:
     tag = KEY_TAG + (f"|{QB_TAG}" if t.get("kind") == "question_bank" else "")
-    return hashlib.sha1(f"{PROMPT_VERSION}|{CHAT_MODEL}|{EMBED_MODEL}|{tag}|{file}|{t['title']}|{t['text']}"
+    return hashlib.sha1(f"{PROMPT_VERSION}|{models.for_stage('study')}|{EMBED_MODEL}|{tag}|{file}|{t['title']}|{t['text']}"
                         .encode("utf-8")).hexdigest()
 
 
@@ -718,9 +720,14 @@ def answer_bank(index, file: str, t: dict, web: bool | None = None, path: Path |
     out = []
     index.skip_unit = bank_skip(t, repeated)
     try:
-        for q in t["questions"]:
+        # The questions are independent: they are answered side by side when Ollama serves more
+        # than one request at once (src/workers.py), one at a time otherwise. Results keep their order.
+        def one(q):
             r = rag.answer_question(index, _ask_form(q))
-            saved += meter._calls
+            return r, list(meter._calls)
+        answered = workers.map_llm(one, t["questions"])
+        for q, (r, calls) in zip(t["questions"], answered):
+            saved += calls
             ev = (r.get("evidence") or [{}])[0]
             text = trim_headers(r.get("answer") or "", repeated)
             ok = (r.get("status") == "answered" and text and text not in asked
@@ -887,7 +894,7 @@ def build(folder: Path, only: str | None = None, out_dir: Path | None = None) ->
         raise
     record.__exit__(None, None, None)
     guide = {"project": name, "folder": folder.name, "built": time.strftime("%Y-%m-%d %H:%M"),
-             "chat_model": CHAT_MODEL, "embed_model": EMBED_MODEL, "check_version": CHECK_VERSION,
+             "chat_model": models.for_stage("study"), "models": models.summary(), "embed_model": EMBED_MODEL, "check_version": CHECK_VERSION,
              "topics": topics, "stats": stats(topics)}
     guide["stats"].update(made=made, reused=reused, rechecked=rechecked, minutes=round((time.perf_counter() - t0) / 60, 1),
                           tokens=meter.snapshot())

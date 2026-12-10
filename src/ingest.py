@@ -28,7 +28,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from chunker import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, chunk_documents  # noqa: E402
-from config import EMBED_MODEL, STORE, STORE_DIR, TABLES, prefixes_for  # noqa: E402
+from config import EMBED_MODEL, PDF_TEXT, STORE, STORE_DIR, TABLES, prefixes_for  # noqa: E402
 from loader import load_file, supported_files  # noqa: E402
 from progress import Progress  # noqa: E402
 
@@ -39,7 +39,8 @@ READER_VERSION = 4   # bump when loader/tables/chunker output changes, so every 
 
 
 def settings_key() -> str:
-    return f"r{READER_VERSION}|tables={int(TABLES)}|{DEFAULT_CHUNK_SIZE}/{DEFAULT_CHUNK_OVERLAP}|{EMBED_MODEL}"
+    pdf = "" if PDF_TEXT == "pypdf" else f"|pdf={PDF_TEXT}"   # the old key stays the same for pypdf
+    return f"r{READER_VERSION}|tables={int(TABLES)}{pdf}|{DEFAULT_CHUNK_SIZE}/{DEFAULT_CHUNK_OVERLAP}|{EMBED_MODEL}"
 
 
 def file_key(path: Path) -> str:

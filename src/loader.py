@@ -1,4 +1,5 @@
 """Step 1: load documents (PDF, TXT, MD, DOCX) with OCR fallback for scanned PDFs."""
+import os
 import re
 import sys
 from pathlib import Path
@@ -10,7 +11,8 @@ from langchain_community.document_loaders import (
     TextLoader,
 )
 
-from config import TABLES
+from config import PDF_TEXT, TABLES
+import workers
 
 SUPPORTED = {".pdf", ".txt", ".md", ".docx"}
 MIN_CHARS_PER_PAGE = 50  # pages with less text than this are treated as scanned
@@ -20,28 +22,27 @@ def _load_pdf(path: Path) -> tuple[list[Document], int]:
     """Return page documents and the number of pages read by OCR. A page with almost no text is
     treated as scanned and read by OCR when Tesseract and Poppler are installed; otherwise it is
     left empty and one warning says so (the rest of the file is still read)."""
-    pages = PyPDFLoader(str(path)).load()
+    pages = _pdfium_pages(path) if PDF_TEXT == "pdfium" else PyPDFLoader(str(path)).load()
     ocr_pages, missed, why = 0, 0, ""
-    for d in pages:
-        if len(d.page_content.strip()) >= MIN_CHARS_PER_PAGE:
-            continue
-        page_no = int(d.metadata.get("page", 0)) + 1  # pdf2image pages are 1-based
-        if why:          # OCR already failed for this file: do not try every page
-            missed += 1
-            continue
-        try:
-            import pytesseract
-            from pdf2image import convert_from_path
-            image = convert_from_path(str(path), dpi=300, first_page=page_no, last_page=page_no)[0]
-            d.page_content = pytesseract.image_to_string(image, lang="eng")
-            rows = _ocr_table_rows(pytesseract, image)
-            if rows:
-                d.page_content = d.page_content.rstrip() + "\n\n" + "\n".join(rows)
-                d.metadata["table_rows"] = len(rows)
-            d.metadata["ocr"] = True
-            ocr_pages += 1
-        except Exception as exc:   # not installed, or the programs it needs are missing
-            why, missed = f"{type(exc).__name__}: {exc}".splitlines()[0][:160], missed + 1
+    scanned = [d for d in pages if len(d.page_content.strip()) < MIN_CHARS_PER_PAGE]
+    if scanned:
+        # The first scanned page is read alone: if OCR is not installed, the rest are not tried.
+        # The others are independent and run side by side, one per CPU worker (src/workers.py);
+        # OCR runs the tesseract program, so threads are enough.
+        first = _ocr_page(path, scanned[0])
+        rest = []
+        if first is None and len(scanned) > 1:
+            if workers.cpu_workers() > 1:
+                os.environ.setdefault("OMP_THREAD_LIMIT", "1")   # one core per tesseract, not all of them each
+            rest = workers.map_threads(lambda d: _ocr_page(path, d), scanned[1:])
+        results = [first] + rest
+        for d, err in zip(scanned, results):
+            if err is None:
+                ocr_pages += 1
+            else:
+                why, missed = why or err, missed + 1
+        if first is not None:
+            missed = len(scanned)
     if missed:
         print(f"Warning: {missed} page(s) of {path.name} look scanned (no text) and could not be read by OCR "
               f"({why}). Install Tesseract and Poppler to read them (Mac: brew install tesseract poppler).",
@@ -49,6 +50,47 @@ def _load_pdf(path: Path) -> tuple[list[Document], int]:
     if TABLES:
         _add_table_rows(path, pages)
     return pages, ocr_pages
+
+
+def _pdfium_pages(path: Path) -> list[Document]:
+    """Page texts read by PDFium (pypdfium2, installed with pdfplumber): about 10 times faster than
+    pypdf on a 939-page book (1.7 s against 17 s), and it keeps words whole that pypdf splits by
+    letter spacing ("Y ou"). A word hyphenated at the end of a line comes back joined ("filing";
+    PDFium marks the break with U+FFFE). Metadata as PyPDFLoader gives it, so nothing else changes."""
+    import pypdfium2
+    doc = pypdfium2.PdfDocument(str(path))
+    try:
+        n = len(doc)
+        out = []
+        for i in range(n):
+            page = doc[i]
+            textpage = page.get_textpage()
+            text = textpage.get_text_range().replace("\ufffe", "").replace("\r\n", "\n").replace("\r", "\n")
+            textpage.close()
+            page.close()
+            out.append(Document(page_content=text, metadata={"source": str(path), "total_pages": n, "page": i,
+                                                             "page_label": str(i + 1)}))
+        return out
+    finally:
+        doc.close()
+
+
+def _ocr_page(path: Path, d: Document) -> str | None:
+    """OCR one scanned page into d (text, then its table rows). None if it worked, else the reason."""
+    page_no = int(d.metadata.get("page", 0)) + 1  # pdf2image pages are 1-based
+    try:
+        import pytesseract
+        from pdf2image import convert_from_path
+        image = convert_from_path(str(path), dpi=300, first_page=page_no, last_page=page_no)[0]
+        d.page_content = pytesseract.image_to_string(image, lang="eng")
+        rows = _ocr_table_rows(pytesseract, image)
+        if rows:
+            d.page_content = d.page_content.rstrip() + "\n\n" + "\n".join(rows)
+            d.metadata["table_rows"] = len(rows)
+        d.metadata["ocr"] = True
+        return None
+    except Exception as exc:   # not installed, or the programs it needs are missing
+        return f"{type(exc).__name__}: {exc}".splitlines()[0][:160]
 
 
 _OCR_VALUE = re.compile(r"^[\s$€£(+-]*\d[\d,.\s%$€£)]*$")

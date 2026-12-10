@@ -1,0 +1,284 @@
+[
+ {
+  "question": "What are the requirements for filing as head of household, and how do they compare with the qualifying surviving spouse filing status?",
+  "source_file": "p501.pdf",
+  "facts": [
+   [
+    "unmarried"
+   ],
+   [
+    "more than half the cost",
+    "more than half of the cost",
+    "over half the cost"
+   ],
+   [
+    "qualifying person"
+   ],
+   [
+    "2 years",
+    "two years"
+   ],
+   [
+    "dependent child",
+    "stepchild"
+   ],
+   [
+    "joint return",
+    "jointly"
+   ]
+  ]
+ },
+ {
+  "question": "What tests must someone meet to be claimed as a qualifying relative, and how do they differ from the tests for a qualifying child?",
+  "source_file": "p501.pdf",
+  "facts": [
+   [
+    "5,200"
+   ],
+   [
+    "member of your household",
+    "member of household",
+    "all year"
+   ],
+   [
+    "more than half",
+    "over half"
+   ],
+   [
+    "under age 19",
+    "age 19",
+    "younger than you"
+   ],
+   [
+    "residency test",
+    "more than half of the year",
+    "more than half the year"
+   ],
+   [
+    "not a qualifying child",
+    "not your qualifying child",
+    "isn't your qualifying child",
+    "not the qualifying child"
+   ]
+  ]
+ },
+ {
+  "question": "How do being 65 or older and being blind change the standard deduction, and what limits or proof apply?",
+  "source_file": "p501.pdf",
+  "facts": [
+   [
+    "2,000"
+   ],
+   [
+    "1,600"
+   ],
+   [
+    "20/200",
+    "20 degrees"
+   ],
+   [
+    "6,000"
+   ],
+   [
+    "table 7"
+   ],
+   [
+    "certif",
+    "statement"
+   ]
+  ]
+ },
+ {
+  "question": "What filing statuses and rules apply to married people who live apart or are getting divorced?",
+  "source_file": "p501.pdf",
+  "facts": [
+   [
+    "considered unmarried"
+   ],
+   [
+    "last day of the year",
+    "december 31"
+   ],
+   [
+    "final decree",
+    "separate maintenance"
+   ],
+   [
+    "married filing separately",
+    "separate return"
+   ],
+   [
+    "last 6 months",
+    "lived apart",
+    "live apart"
+   ],
+   [
+    "itemize"
+   ]
+  ]
+ },
+ {
+  "question": "When must a dependent file a tax return, and how is a dependent's standard deduction figured?",
+  "source_file": "p501.pdf",
+  "facts": [
+   [
+    "1,350"
+   ],
+   [
+    "450"
+   ],
+   [
+    "earned income"
+   ],
+   [
+    "unearned income"
+   ],
+   [
+    "gross income"
+   ],
+   [
+    "15,750",
+    "table 2"
+   ]
+  ]
+ },
+ {
+  "question": "How does an operating system manage memory, and what happens when physical memory runs short?",
+  "source_file": "openstax-intro-cs-ch6-operating-systems.pdf",
+  "facts": [
+   [
+    "page table"
+   ],
+   [
+    "page fault"
+   ],
+   [
+    "translation lookaside",
+    "tlb"
+   ],
+   [
+    "thrashing"
+   ],
+   [
+    "working set"
+   ],
+   [
+    "swap",
+    "secondary storage"
+   ]
+  ]
+ },
+ {
+  "question": "Which CPU scheduling algorithms does the chapter describe, and what are their trade-offs?",
+  "source_file": "openstax-intro-cs-ch6-operating-systems.pdf",
+  "facts": [
+   [
+    "first come, first served",
+    "first-come",
+    "fcfs",
+    "fifo"
+   ],
+   [
+    "shortest job first",
+    "sjf"
+   ],
+   [
+    "round-robin",
+    "round robin"
+   ],
+   [
+    "time slice",
+    "quantum"
+   ],
+   [
+    "priority"
+   ],
+   [
+    "response time",
+    "waiting time",
+    "throughput",
+    "turnaround"
+   ]
+  ]
+ },
+ {
+  "question": "How do processes communicate and synchronize, and what problems can arise when they share resources?",
+  "source_file": "openstax-intro-cs-ch6-operating-systems.pdf",
+  "facts": [
+   [
+    "pipe"
+   ],
+   [
+    "semaphore"
+   ],
+   [
+    "critical section"
+   ],
+   [
+    "deadlock"
+   ],
+   [
+    "shared memory"
+   ],
+   [
+    "mutual exclusion"
+   ]
+  ]
+ },
+ {
+  "question": "What kernel architectures does the chapter describe, and how do they compare?",
+  "source_file": "openstax-intro-cs-ch6-operating-systems.pdf",
+  "facts": [
+   [
+    "monolithic"
+   ],
+   [
+    "microkernel"
+   ],
+   [
+    "exokernel"
+   ],
+   [
+    "layered"
+   ],
+   [
+    "hypervisor",
+    "virtual machine"
+   ]
+  ]
+ },
+ {
+  "question": "How do file systems organize files on storage and protect data against crashes and loss?",
+  "source_file": "openstax-intro-cs-ch6-operating-systems.pdf",
+  "facts": [
+   [
+    "inode"
+   ],
+   [
+    "directory",
+    "directories"
+   ],
+   [
+    "journal"
+   ],
+   [
+    "backup"
+   ],
+   [
+    "replication",
+    "redundan",
+    "raid"
+   ]
+  ]
+ },
+ {
+  "question": "Compare the income tax rates of the different US states and how each state taxes retirement income.",
+  "source_file": null,
+  "facts": []
+ },
+ {
+  "question": "What are the best practices for training large language models on GPUs, and how much does it cost?",
+  "source_file": null,
+  "facts": []
+ }
+]

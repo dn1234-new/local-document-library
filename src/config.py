@@ -3,7 +3,21 @@ import os
 from pathlib import Path
 
 EMBED_MODEL = "qwen3-embedding:4b"   # best retrieval on the 70-question set
-CHAT_MODEL = "qwen2.5:14b"           # every chat step: write/check answers, pick passages, rewrite queries, follow-ups, study guide, web query
+CHAT_MODEL = "qwen2.5:14b"           # the large model: writing and checking answers, picking passages, study guide, tutor
+# The small model for easy stages (query rewrite, follow-up condensing, web query, file descriptions)
+# on the "large" profile (over 48 GB) or when named in RAG_STAGE_MODELS; under 48 GB every stage uses
+# CHAT_MODEL (measured: a fourth model made Ollama reload models). Not downloaded by install.sh. src/models.py picks the model for every stage from the machine at start
+# (RAG_MODEL_PROFILE, RAG_STAGE_MODELS override it; `python src/models.py` shows the plan).
+SMALL_MODEL = "qwen2.5:3b"
+# Parallel work (src/workers.py): "auto" sizes the CPU pool from the cores and the model-call pool
+# from Ollama's OLLAMA_NUM_PARALLEL; 1 = everything one at a time; a number fixes both pools.
+PARALLEL = os.environ.get("RAG_PARALLEL", "auto")
+
+# Self-correcting answers (src/selfcheck.py). Support check by a different model than the writer, so
+# the writer's blind spots are not repeated by its judge. bespoke-minicheck is a 7B fact-checking
+# model (InternLM 2.5 base, license CC BY-NC 4.0: non-commercial use). Downloaded by install.sh.
+GRADE_MODEL = "bespoke-minicheck"
+GRADE_MODEL = os.environ.get("RAG_GRADE_MODEL", GRADE_MODEL).strip()   # "" = the chat model checks support
 OLLAMA_URL = "http://localhost:11434"
 # How long Ollama keeps each model loaded after its last use, in seconds (Ollama's own default is
 # 5 minutes; a negative value keeps it until Ollama stops). Longer = no slow first answer after a
@@ -32,6 +46,12 @@ AUTO_WEB_PAGES = 3          # at most this many pages added per question
 # Tables (#4): pdfplumber reads each PDF table and adds one line per row, with the column
 # headers, after pypdf's page text (src/tables.py). RAG_TABLES=0 = pypdf text only (for A/B tests).
 TABLES = os.environ.get("RAG_TABLES", "1") != "0"
+# Give pdfplumber only the pages whose drawn shapes could form a ruled table (tables.may_have_table);
+# the table rows come out the same, much faster. RAG_TABLE_PREFILTER=0 reads every page.
+TABLE_PREFILTER = os.environ.get("RAG_TABLE_PREFILTER", "1") != "0"
+# Text of PDF pages: "pypdf" (the reader so far) or "pdfium" (pypdfium2, about 10 times faster;
+# its text differs a little, so a change means reading every file again).
+PDF_TEXT = os.environ.get("RAG_PDF_TEXT", "pypdf").strip().lower()
 
 # Vector store (#5): where chunks and vectors are kept between starts (src/store.py).
 # "lancedb" = a database in STORE_DIR, updated only for new or changed files (src/ingest.py);
@@ -44,6 +64,27 @@ STORE_DIR = Path(__file__).resolve().parents[1] / "index_store"
 ROUTE_MARGIN = 0.06       # lead below this: search all collections together (chosen from the #6 run)
 
 TOP_K = 5                 # chunks retrieved per query
+# Self-correcting loop (src/selfcheck.py), Self-RAG style: grade the shortlisted passages for
+# relevance, write, check each sentence with GRADE_MODEL, write once more if a sentence failed,
+# then grade whether the answer answers the question; a failed grade rewrites the search query.
+# RAG_SELF_CORRECT=0 = the path before (one rewrite, chat model checks support, no extra grades).
+SELF_CORRECT = os.environ.get("RAG_SELF_CORRECT", "1") != "0"
+SELF_CORRECT_REWRITES = 2      # query rewrites allowed when self-correcting
+SELF_CORRECT_MAX_CALLS = 12    # model calls per question; optional steps are skipped past this
+# Multi-agent research (src/research.py, `/research <question>`): a planner splits the question,
+# gatherers search for each part side by side, an analyst finds agreements, conflicts and gaps,
+# a writer writes a report from the quotes, and a checker keeps only sentences the quotes support.
+# Depth: quick / standard / deep = 2 / 4 / 6 parts. RAG_RESEARCH_WEB=0: no web search for gaps
+# (also off when RAG_AUTO_WEB=0). Past the limits, optional steps (analyst, gap search, web) are skipped.
+RESEARCH_DEPTH = os.environ.get("RAG_RESEARCH_DEPTH", "standard").strip().lower()
+RESEARCH_WEB = os.environ.get("RAG_RESEARCH_WEB", "1") != "0"
+RESEARCH_MAX_CALLS = 150       # model calls per research run
+RESEARCH_MAX_SECONDS = 900     # time per research run
+# Search the parts side by side (1) or one after another (0, the default). Side by side, the parts are
+# at different steps at once, so Ollama needs the chat model, the grader and the embedding model loaded
+# together with all their parallel slots; on a 32 GB Mac (2026-12-09) that did not fit, Ollama kept
+# swapping models and the run stalled. One after another, each part's own checks still run side by side.
+RESEARCH_PARALLEL_PARTS = os.environ.get("RAG_RESEARCH_PARALLEL_PARTS", "0") == "1"
 MAX_REWRITES = 1          # how many times the query may be rewritten before asking the user
 MAX_CONTEXT_CHUNKS = 12   # cap on chunks searched for sentences, including neighbours
 

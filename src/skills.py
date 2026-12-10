@@ -247,6 +247,7 @@ class Context:
     get_library: Callable[[], object]          # returns a library.Library
     collection: str | None = None              # the tutor's project, if any
     ask: Callable[[str, str], str] | None = None    # chat model call (prompt, stage) -> text; default rag.ask
+    progress: Callable[[str], None] | None = None   # where a long action reports its steps (the terminal)
 
 
 def _log(entry: dict) -> None:
@@ -716,7 +717,8 @@ def main(args: list[str]) -> None:
     if not line.startswith("/"):
         line = "/" + line
     lib = {}
-    ctx = Context(get_library=lambda: lib.setdefault("x", open_library(str(project.library_root()))))
+    ctx = Context(get_library=lambda: lib.setdefault("x", open_library(str(project.library_root()))),
+                  progress=lambda s: print(s, file=sys.stderr, flush=True))
     terminal(handle(line, ctx))
 
 

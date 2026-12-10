@@ -27,8 +27,16 @@ CLARIFY_WORDING: dict[str, str] = {}
 GROUP_FILES: dict[str, set[str] | None] = {}
 
 
+_CONFIGURED = {"settings": None}
+
+
 def configure(settings: dict) -> None:
-    """Replace the condition groups with those of the collection being queried."""
+    """Replace the condition groups with those of the collection being queried. The same settings
+    again change nothing: answers running side by side on one collection (research gatherers,
+    src/research.py) never see the groups emptied for a moment by another thread."""
+    if settings is _CONFIGURED["settings"]:
+        return
+    _CONFIGURED["settings"] = settings
     CONDITION_GROUPS.clear()
     CONDITION_GROUPS.update(settings.get("condition_groups", {}))
     CLARIFY_WORDING.clear()

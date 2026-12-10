@@ -23,6 +23,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import config  # noqa: E402
 import meter  # noqa: E402
 import scoring  # noqa: E402
 from library import ALL, open_library  # noqa: E402
@@ -126,6 +127,8 @@ for q in questions:
         "cited_valid": res.get("cited_valid"),
         "cited_invalid": res.get("cited_invalid"),
         "seconds": round(latencies[-1], 1),
+        "selfcheck": [a["selfcheck"] for a in res.get("trace") or [] if a.get("selfcheck")],
+        "partial": res.get("partial"),
         "expected_keyword": q["expected_keyword"],
         "expected_source": srcs,
         "answer_file": top.get("file"),
@@ -214,7 +217,8 @@ summary["question_path"] = str(qfile.resolve())
 print(json.dumps(summary, indent=2))
 
 suffix = (("" if qfile.name == "questions.json" else f"_{qfile.stem}") + ("" if TABLES else "_notables")
-          + ("_routed" if routed else "") + ("_quote" if ANSWER_MODE == "quote" else ""))
+          + ("_routed" if routed else "") + ("_quote" if ANSWER_MODE == "quote" else "")
+          + ("_selfcheck" if config.SELF_CORRECT and ANSWER_MODE == "write" else ""))
 out = ROOT / "tests" / f"generation_{CHAT_MODEL.replace(':', '_')}{suffix}.json"
 out.write_text(json.dumps({"summary": summary, "details": details}, indent=2, ensure_ascii=False))
 print(f"Details saved to {out}")

@@ -376,7 +376,7 @@ def run_skill_line(tutor: "Tutor", line: str, read=input, write=print) -> None:
             tutor._library = open_library(str(tutor.folder))
         return tutor._library
 
-    ctx = skills.Context(get_library=library, collection=tutor.folder.name)
+    ctx = skills.Context(get_library=library, collection=tutor.folder.name, progress=write)
     reply = skills.terminal(skills.handle(line, ctx), read, write)
     if reply.reload:
         tutor._library = None   # new or changed documents: read them at the next question

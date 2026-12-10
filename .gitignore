@@ -4,7 +4,7 @@ collections/
 removed/
 index_store/
 study/
-research/
+/research/
 logs/
 tests/generation_*.json
 tests/results*/
