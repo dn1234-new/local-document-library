@@ -1,5 +1,7 @@
 # Local Document Library
 
+> **This is the `v2` development branch.** It holds the work after the published articles: a self-correcting answer loop, a model per stage, parallel workers, faster PDF reading and experimental research reports. The code the articles describe is on `main` and at the tag [`articles-v1`](../../tree/articles-v1). After cloning, run `git checkout v2` to use this version.
+
 A private document library that runs on your own machine. You drop in PDFs, Word files, text or saved web pages, then ask questions. You get a short answer in plain words, and under it the passages it rests on, copied word for word with the file and page, so you can check it. When the documents don't answer, it says so instead of guessing.
 
 Everything runs locally with [Ollama](https://ollama.com). No cloud service or paid AI subscription is needed.
