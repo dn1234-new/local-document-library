@@ -206,6 +206,11 @@ m = cache._Memory()
 m.set("x", "y", ex=-1)
 check("memory entries expire", m.get("x") is None)
 
+# ---------- admin command line ----------
+print("admin command line")
+check("a user's folder notes its owner", tenancy.folder_of_email("c@example.org") == tenancy.user_dir(C))
+check("unknown email: no folder", tenancy.folder_of_email("nobody@example.org") is None)
+
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{'all passed' if not failures else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)

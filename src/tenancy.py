@@ -154,6 +154,7 @@ class Libraries:
         from library import Library, store_name
         with self._lock:
             self._load_common()
+            _note_owner(user, self.root)
             private = self.private_version(user)
             if private is None:
                 self._users.pop(user.key, None)
@@ -173,6 +174,23 @@ class Libraries:
 
     def open_users(self) -> int:
         return len(self._users)
+
+
+def _note_owner(user: User, root: Path | None = None) -> None:
+    """Make the user's folder and note whose it is (.owner holds the sign-in email), so an admin
+    can add files for them: python src/tenancy.py add <email> <file>."""
+    d = user_dir(user, root, create=True)
+    owner = d / ".owner"
+    if user.email and not owner.exists():
+        owner.write_text(user.email + "\n", encoding="utf-8")
+
+
+def folder_of_email(email: str, root: Path | None = None) -> Path | None:
+    users = Path(root or LIBRARY_DIR) / "users"
+    for owner in sorted(users.glob("*/.owner")) if users.is_dir() else []:
+        if owner.read_text(encoding="utf-8").strip().lower() == email.strip().lower():
+            return owner.parent
+    return None
 
 
 # ---------- which folder a /library command may change ----------
@@ -206,3 +224,27 @@ def check_item(user: User, item: str) -> str | None:
     if item.startswith(("http://", "https://")):
         return None
     return "only web addresses (http:// or https://) can be added here; ask an admin to add files."
+
+
+def main(args: list[str]) -> None:
+    """python src/tenancy.py users                 people who have used multi-user mode, with their folders
+       python src/tenancy.py add <email> <file>..  copy files into that person's own documents"""
+    users = LIBRARY_DIR / "users"
+    if args[:1] == ["users"]:
+        for owner in sorted(users.glob("*/.owner")) if users.is_dir() else []:
+            print(f"{owner.read_text(encoding='utf-8').strip()}  {owner.parent}")
+        return
+    if len(args) >= 3 and args[0] == "add":
+        folder = folder_of_email(args[1])
+        if folder is None:
+            raise SystemExit(f"No folder for {args[1]} yet: they need to ask one question first.")
+        sys.path.insert(0, str(ROOT / "src"))
+        import sources
+        print("\n".join(sources.add_files(folder, args[2:])))
+        return
+    print(main.__doc__)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT / "src"))
+    main(sys.argv[1:])
