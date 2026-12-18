@@ -65,7 +65,11 @@ rag.answer_question = fake_answer
 
 import cache  # noqa: E402
 import server  # noqa: E402
+import skills  # noqa: E402
 import tenancy  # noqa: E402
+
+server.LOG_FILE = tmp / "logs" / "server_calls.jsonl"   # never write test calls into the real logs/
+skills.LOG_FILE = tmp / "logs" / "skills.jsonl"
 
 LIB = tmp / "library"
 COMMON_TEXT = "The common handbook says the library opens at nine. Members borrow five books."
