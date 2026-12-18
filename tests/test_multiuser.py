@@ -91,7 +91,7 @@ def ask(user, text, messages=None):
 # ---------- users and folders ----------
 print("users and folders")
 check("no header, no user", tenancy.user_from_headers({}) is None)
-u = tenancy.user_from_headers({"x-openwebui-user-id": "../../etc", "x-openwebui-user-email": "x@y.z"})
+u = tenancy.user_from_headers({"x-openwebui-user-id": "../../etc", "x-openwebui-user-email": "x@example.org"})
 check("user key is a hash, never the raw id", u and u.key.isalnum() and len(u.key) == 16)
 check("user folder stays under users/", tenancy.user_dir(u).parent == LIB / "users")
 check("admin from RAG_ADMINS", ADMIN.is_admin and not A.is_admin)
