@@ -1,0 +1,59 @@
+# Example reverse proxy for multi-user mode (an example to read and adapt, not installed by anything).
+#
+# Where it sits:  browser --HTTPS--> nginx --> Open WebUI (127.0.0.1:8080) --> document server (127.0.0.1:8000)
+# Only nginx is reachable from other machines. Open WebUI and the document server keep listening on
+# 127.0.0.1, and the document server is never proxied: only Open WebUI talks to it, with its key.
+#
+# What nginx adds: HTTPS, one open port, a request limit per address, and upload size limits.
+# What it must not do: cache answers (it cannot tell which documents a user may see; src/cache.py does
+# that per user) or buffer streamed replies.
+#
+# Check the directives against the nginx documentation for your version before use.
+# Put this in a server-config folder (for example /etc/nginx/conf.d/ldl.conf) and replace
+# library.example.org and the certificate paths with yours.
+
+map $http_upgrade $connection_upgrade {   # "upgrade" for WebSockets, keep-alive otherwise
+    default upgrade;
+    ''      '';
+}
+
+limit_req_zone $binary_remote_addr zone=ldl_per_ip:10m rate=10r/s;
+
+upstream open_webui {
+    server 127.0.0.1:8080;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name library.example.org;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name library.example.org;
+
+    ssl_certificate     /etc/ssl/library.example.org/fullchain.pem;
+    ssl_certificate_key /etc/ssl/library.example.org/privkey.pem;
+
+    client_max_body_size 50m;               # largest upload accepted
+    limit_req zone=ldl_per_ip burst=40 nodelay;
+
+    location / {
+        proxy_pass http://open_webui;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Open WebUI uses WebSockets for live updates.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Answers stream: pass each piece on at once, and allow slow answers.
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+    }
+}

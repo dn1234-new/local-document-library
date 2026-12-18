@@ -1,0 +1,208 @@
+"""Multi-user mode (phase 1 of the multi-user design): logins, a common library and private documents.
+
+Off by default. RAG_MULTIUSER=1 turns it on for the chat server. Then:
+
+    library/                         RAG_LIBRARY_DIR
+      common/<collection>/...        every user can search these (only admins add to them)
+      users/<user key>/...           one user's private documents; nobody else searches them
+
+Who is asking comes from Open WebUI, which sends the signed-in user's id and email with each call
+when it runs with ENABLE_FORWARD_USER_INFO_HEADERS=True (headers X-OpenWebUI-User-Id and
+X-OpenWebUI-User-Email). Anyone can send such a header, so the server trusts it only on calls that
+also carry the server's API key (RAG_API_KEY), which only Open WebUI has. Multi-user mode refuses to
+start without that key, and refuses calls that name no user.
+
+Isolation by construction: each user's private folder has its own store (a separate LanceDB folder),
+and a user's library is built from the common collections plus that user's folder only. No search
+filter decides who sees what, so there is no filter to get wrong.
+
+Memory: the common collections are opened once and shared by every user. A user without private
+documents gets the shared common library itself. A user with private documents gets their own
+library (the common indexes plus theirs); at most RAG_MAX_OPEN_USERS of those stay open (least
+recently used are closed). Known limit (phase 1): a question that no collection clearly wins is
+searched in all of that user's collections together, which builds an in-memory copy of them
+(library.Library.all_index). Fine for tens of users; phase 3 replaces it with a search that reads
+several indexes without copying them.
+"""
+import hashlib
+import os
+import re
+import sys
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+MULTIUSER = os.environ.get("RAG_MULTIUSER", "0") == "1"
+LIBRARY_DIR = Path(os.environ.get("RAG_LIBRARY_DIR") or ROOT / "library")
+ADMINS = {e.strip().lower() for e in os.environ.get("RAG_ADMINS", "").split(",") if e.strip()}
+MAX_OPEN_USERS = int(os.environ.get("RAG_MAX_OPEN_USERS", "20"))
+USER_ID_HEADER = "x-openwebui-user-id"
+USER_EMAIL_HEADER = "x-openwebui-user-email"
+PRIVATE = "my-documents"                       # the name of a user's own collection
+PRIVATE_NAMES = {PRIVATE, "private", "mine", "my", "me"}
+COMMON_NAMES = {"common", "shared", "public"}
+# Skills a user may run in multi-user mode. The others (study guide, research, web import, skill
+# management) write to folders shared by everyone and come in a later phase.
+ALLOWED_COMMANDS = {"library", "ask-documents", "help", "commands"}
+
+
+@dataclass(frozen=True)
+class User:
+    id: str
+    email: str = ""
+
+    @property
+    def key(self) -> str:
+        """A folder-safe name for this user: never the raw id, which could contain '../'."""
+        return hashlib.sha256(self.id.encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def is_admin(self) -> bool:
+        return bool(self.email) and self.email.lower() in ADMINS
+
+
+def user_from_headers(headers: dict[str, str]) -> User | None:
+    """The user named by Open WebUI's headers (lower-case names), or None."""
+    uid = (headers.get(USER_ID_HEADER) or "").strip()
+    if not uid or len(uid) > 200:
+        return None
+    email = (headers.get(USER_EMAIL_HEADER) or "").strip()
+    return User(uid, email if len(email) <= 320 else "")
+
+
+def common_dir(root: Path | None = None) -> Path:
+    return Path(root or LIBRARY_DIR) / "common"
+
+
+def user_dir(user: User, root: Path | None = None, create: bool = False) -> Path:
+    d = Path(root or LIBRARY_DIR) / "users" / user.key
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _has_documents(folder: Path) -> bool:
+    from loader import SUPPORTED
+    return folder.is_dir() and any(
+        p.is_file() and p.suffix.lower() in SUPPORTED and not any(
+            x.startswith(".") or x == "removed" for x in p.relative_to(folder).parts)
+        for p in folder.rglob("*"))
+
+
+class Libraries:
+    """The open libraries of every user. Thread-safe; cheap to call before each question (it checks
+    file names, sizes and times, and re-reads only what changed)."""
+
+    def __init__(self, root: Path | None = None, open_collection=None):
+        import rag
+        self.root = Path(root or LIBRARY_DIR)
+        self._open = open_collection or rag.open_collection
+        self._lock = threading.RLock()
+        self._common_key = None
+        self._common: dict = {}            # {collection name: rag.Index}, shared by all users
+        self._common_lib = None            # library.Library over the common collections only
+        self._users: OrderedDict = OrderedDict()   # user key -> (versions, Library)
+
+    # ---------- common ----------
+
+    def _load_common(self):
+        from library import Library, collection_folders, documents_key, store_name
+        folder = common_dir(self.root)
+        key = documents_key(str(folder)) if folder.is_dir() else ()
+        if key == self._common_key and self._common_lib is not None:
+            return
+        indexes = {}
+        if _has_documents(folder):
+            for name, sub in collection_folders(str(folder)).items():
+                if name in PRIVATE_NAMES:
+                    print(f"[users] common collection {name!r} is a reserved name; rename the folder",
+                          file=sys.stderr, flush=True)
+                    continue
+                print(f"[users] common collection {name}: {sub}", file=sys.stderr, flush=True)
+                indexes[name] = self._open(str(sub), store_name=store_name(sub))
+        self._common, self._common_key = indexes, key
+        self._common_lib = Library(dict(indexes))
+        self._users.clear()   # every user library holds the old common indexes
+
+    def common_names(self) -> list[str]:
+        with self._lock:
+            self._load_common()
+            return list(self._common)
+
+    def common_version(self) -> str:
+        """Changes whenever a common document, the reader or the models change (for cache keys)."""
+        from config import CHAT_MODEL, EMBED_MODEL, GRADE_MODEL
+        with self._lock:
+            self._load_common()
+            return hashlib.sha1(repr((self._common_key, CHAT_MODEL, EMBED_MODEL, GRADE_MODEL)).encode()).hexdigest()[:16]
+
+    # ---------- per user ----------
+
+    def private_version(self, user: User) -> str | None:
+        """None when the user has no private documents, else a short hash of their files."""
+        from library import documents_key
+        folder = user_dir(user, self.root)
+        if not _has_documents(folder):
+            return None
+        return hashlib.sha1(repr(documents_key(str(folder))).encode()).hexdigest()[:16]
+
+    def for_user(self, user: User):
+        """The library this user searches: the common collections, plus "my-documents" if they have any."""
+        from library import Library, store_name
+        with self._lock:
+            self._load_common()
+            private = self.private_version(user)
+            if private is None:
+                self._users.pop(user.key, None)
+                return self._common_lib
+            cached = self._users.get(user.key)
+            if cached and cached[0] == private:
+                self._users.move_to_end(user.key)
+                return cached[1]
+            folder = user_dir(user, self.root)
+            indexes = dict(self._common)
+            indexes[PRIVATE] = self._open(str(folder), store_name=store_name(folder))
+            lib = Library(indexes)
+            self._users[user.key] = (private, lib)
+            while len(self._users) > MAX_OPEN_USERS:
+                self._users.popitem(last=False)
+            return lib
+
+    def open_users(self) -> int:
+        return len(self._users)
+
+
+# ---------- which folder a /library command may change ----------
+
+_SAFE = re.compile(r"^[\w.-]+$")
+
+
+def folder_for(user: User, name: str, root: Path | None = None) -> Path | None:
+    """The folder a /library command names, for this user. PermissionError when the user may not
+    change it; None when the name is not a collection (the caller then treats it as the item)."""
+    n = name.strip().lower()
+    if n in PRIVATE_NAMES:
+        return user_dir(user, root, create=True)
+    common = common_dir(root)
+    if n in COMMON_NAMES or (_SAFE.match(name) and (common / name).is_dir() and not name.startswith(".")):
+        if not user.is_admin:
+            raise PermissionError("only an admin can add to or change the common library. "
+                                  "Your own documents: /library add <web address> (saved privately).")
+        if n in COMMON_NAMES:   # "common" alone: the general collection (files directly in common/ are not read)
+            (common / "general").mkdir(parents=True, exist_ok=True)
+            return common / "general"
+        return common / name
+    return None
+
+
+def check_item(user: User, item: str) -> str | None:
+    """Why a /library item is refused for this user, or None. Users add web addresses only: a file
+    path would copy a file from the server's disk (another user's documents, say) into their library."""
+    if user.is_admin:
+        return None
+    if item.startswith(("http://", "https://")):
+        return None
+    return "only web addresses (http:// or https://) can be added here; ask an admin to add files."

@@ -248,6 +248,10 @@ class Context:
     collection: str | None = None              # the tutor's project, if any
     ask: Callable[[str, str], str] | None = None    # chat model call (prompt, stage) -> text; default rag.ask
     progress: Callable[[str], None] | None = None   # where a long action reports its steps (the terminal)
+    # Multi-user mode (src/tenancy.py): which folder a collection name means for this user (may raise
+    # PermissionError), and why an item to add is refused (None = allowed). None = the single-user rules.
+    folder_for: Callable[[str], object] | None = None
+    check_item: Callable[[str], str | None] | None = None
 
 
 def _log(entry: dict) -> None:

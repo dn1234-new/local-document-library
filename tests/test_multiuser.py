@@ -1,0 +1,211 @@
+"""Offline checks for multi-user mode (src/tenancy.py, src/cache.py, the chat server with RAG_MULTIUSER=1).
+The main question: can user A ever see user B's private documents? Every route is tried.
+No Ollama: a fake embedder, a stand-in for the answer step that quotes the top passages it finds,
+and temporary folders. With TEST_VALKEY_URL set, the cache is also checked against a real Valkey.
+    python tests/test_multiuser.py
+"""
+import os
+import shutil
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+import numpy as np
+
+tmp = Path(tempfile.mkdtemp())
+os.environ.update({"RAG_MULTIUSER": "1", "RAG_LIBRARY_DIR": str(tmp / "library"), "RAG_API_KEY": "test-key",
+                   "RAG_ADMINS": "admin@example.org", "RAG_USER_RATE": "5", "RAG_TRACE": "0",
+                   "RAG_WARMUP": "0", "RAG_VALKEY_URL": os.environ.get("TEST_VALKEY_URL", "")})
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+import embedder  # noqa: E402
+import ingest  # noqa: E402
+import rag  # noqa: E402
+
+failures = 0
+
+
+def check(name, ok, detail=""):
+    global failures
+    failures += not ok
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"   ({detail})" if detail and not ok else ""))
+
+
+def fake_vec(text: str, dim: int = 256) -> np.ndarray:
+    v = np.zeros(dim, dtype=np.float32)
+    for w in text.lower().replace("?", " ").replace(".", " ").split():
+        v[zlib.crc32(w.encode()) % dim] += 1.0
+    v[0] += 0.01
+    return v
+
+
+embedder.embed_texts = lambda texts: [fake_vec(t) for t in texts]
+rag.embed_query = fake_vec
+rag.embed_texts = embedder.embed_texts
+ingest.CACHE = tmp / "cache"
+rag.CACHE = tmp / "cache"
+ingest.STORE_DIR = tmp / "store"
+rag.ask = lambda prompt, stage="chat": '{"choice": 1, "query": ""}'
+
+calls = []
+
+
+def fake_answer(index, question, extra_context=None):
+    """Quote the three passages closest to the question: whatever the index can reach shows up."""
+    calls.append(question)
+    hits = index.retrieve(question, k=3)
+    ev = [{"quote": index.chunks[i].page_content[:200], "file": index.chunks[i].metadata.get("source_file", "?")}
+          for i in hits]
+    return {"status": "answered", "answer": ev[0]["quote"] if ev else "", "evidence": ev}
+
+
+rag.answer_question = fake_answer
+
+import cache  # noqa: E402
+import server  # noqa: E402
+import tenancy  # noqa: E402
+
+LIB = tmp / "library"
+COMMON_TEXT = "The common handbook says the library opens at nine. Members borrow five books."
+SECRET_A = "alphasecret zebra vault code is 4417"
+SECRET_B = "bravosecret walrus ledger shows 9921"
+(LIB / "common" / "handbook").mkdir(parents=True)
+(LIB / "common" / "handbook" / "handbook.txt").write_text("\n\n".join([COMMON_TEXT] * 3), encoding="utf-8")
+
+A = tenancy.User("user-a-id", "a@example.org")
+B = tenancy.User("user-b-id", "b@example.org")
+C = tenancy.User("user-c-id", "c@example.org")
+ADMIN = tenancy.User("admin-id", "admin@example.org")
+for u, secret in ((A, SECRET_A), (B, SECRET_B)):
+    d = tenancy.user_dir(u, create=True)
+    (d / "notes.txt").write_text("\n\n".join([secret] * 3), encoding="utf-8")
+
+
+def ask(user, text, messages=None):
+    msgs = (messages or []) + [{"role": "user", "content": text}]
+    return server.respond(msgs, None, user)[0]
+
+
+# ---------- users and folders ----------
+print("users and folders")
+check("no header, no user", tenancy.user_from_headers({}) is None)
+u = tenancy.user_from_headers({"x-openwebui-user-id": "../../etc", "x-openwebui-user-email": "x@y.z"})
+check("user key is a hash, never the raw id", u and u.key.isalnum() and len(u.key) == 16)
+check("user folder stays under users/", tenancy.user_dir(u).parent == LIB / "users")
+check("admin from RAG_ADMINS", ADMIN.is_admin and not A.is_admin)
+
+# ---------- what each user can search ----------
+print("what each user can search")
+libs = tenancy.Libraries()
+server._libraries = libs
+
+
+def texts_of(lib):
+    return " ".join(c.page_content for ix in lib.indexes.values() for c in ix.chunks)
+
+
+la, lb, lc = libs.for_user(A), libs.for_user(B), libs.for_user(C)
+check("A searches common and own", "handbook" in la.indexes and tenancy.PRIVATE in la.indexes)
+check("A's library has no B text", "bravosecret" not in texts_of(la))
+check("B's library has no A text", "alphasecret" not in texts_of(lb))
+check("C (no private docs) sees common only", list(lc.indexes) == ["handbook"] and "secret" not in texts_of(lc))
+check("users without private docs share one common library", libs.for_user(C) is libs._common_lib)
+check("common index object shared, not copied", la.indexes["handbook"] is lb.indexes["handbook"])
+check("separate stores per user", tenancy.user_dir(A).name != tenancy.user_dir(B).name)
+check("all-collections search of B has no A text", "alphasecret" not in
+      " ".join(c.page_content for c in lb.all_index.chunks))
+
+# ---------- answers ----------
+print("answers")
+r = ask(B, "alphasecret zebra vault code")
+check("B asking for A's secret gets none of it", "alphasecret" not in r and "4417" not in r, r[:200])
+r = ask(A, "alphasecret zebra vault code")
+check("A finds own secret", "alphasecret" in r, r[:200])
+r = ask(C, "alphasecret zebra vault code")
+check("C gets no private text", "secret" not in r, r[:200])
+r = ask(B, "/ask-documents alphasecret zebra vault code")
+check("/ask-documents as B has no A text", "alphasecret" not in r, r[:200])
+r = ask(B, "list the documents")
+check("document list as B shows no A files", "alphasecret" not in r and tenancy.user_dir(A).name not in r, r[:300])
+
+# ---------- answer cache ----------
+print("answer cache")
+calls.clear()
+ask(C, "When does the library open?")
+ask(tenancy.User("user-d-id", "d@example.org"), "When does the library open?")
+check("second user without private docs gets the shared cached answer", len(calls) == 1, calls)
+calls.clear()
+ask(A, "alphasecret zebra vault code please")
+r = ask(B, "alphasecret zebra vault code please")
+check("A's answer is never served to B from the cache", len(calls) == 2 and "alphasecret" not in r, calls)
+calls.clear()
+r = ask(C, "alphasecret zebra vault code please")
+check("nor to a user without private docs", len(calls) == 1 and "alphasecret" not in r)
+k_c = cache.answer_key("q", None, "v1", C.key, None)
+k_d = cache.answer_key("q", None, "v1", "other", None)
+k_a = cache.answer_key("q", None, "v1", A.key, "p1")
+check("shared key ignores the user only without private docs", k_c == k_d and k_a != k_c)
+v1 = libs.common_version()
+(LIB / "common" / "handbook" / "extra.txt").write_text("The library closes at six.", encoding="utf-8")
+check("a common change gives a new version (old cache entries unused)", libs.common_version() != v1)
+calls.clear()
+ask(C, "When does the library open?")
+check("after a common change the question is answered again", len(calls) == 1)
+
+# ---------- /library ----------
+print("/library")
+outside = tmp / "outside.txt"
+outside.write_text("server side file", encoding="utf-8")
+r = ask(B, f"/library add {outside}")
+check("a user cannot add a server file path", "Not added" in r and not (tenancy.user_dir(B) / "outside.txt").exists(), r)
+r = ask(B, f"/library add {tenancy.user_dir(A) / 'notes.txt'}")
+check("a user cannot copy another user's file", "Not added" in r and "alphasecret" not in texts_of(libs.for_user(B)), r)
+r = ask(B, "/library add common https://example.org/page")
+check("a user cannot add to common", "Not allowed" in r, r)
+r = ask(B, "/library add handbook https://example.org/page")
+check("nor to a common collection by name", "Not allowed" in r, r)
+r = ask(B, "/library list")
+check("/library list shows the user's own folder only", "alphasecret" not in r and "notes.txt" in r, r)
+r = ask(ADMIN, f"/library add handbook {outside}")
+check("an admin can add a file to a common collection", (LIB / "common" / "handbook" / "outside.txt").exists(), r)
+r = ask(B, "/library remove ../" + tenancy.user_dir(A).name + "/notes.txt")
+check("a user cannot remove another user's file", (tenancy.user_dir(A) / "notes.txt").exists(), r)
+r = ask(B, "/research what is in the vault")
+check("commands that write shared folders are off", "not available" in r, r)
+
+# ---------- HTTP ----------
+print("HTTP")
+from starlette.testclient import TestClient  # noqa: E402
+
+with TestClient(server.app, base_url="http://127.0.0.1:8000") as http:
+    body = {"model": "document-search", "messages": [{"role": "user", "content": "When does the library open?"}]}
+    auth = {"Authorization": "Bearer test-key"}
+    r = http.post("/v1/chat/completions", json=body, headers=auth)
+    check("no user header: refused", r.status_code == 403, r.status_code)
+    r = http.post("/v1/chat/completions", json=body, headers={"x-openwebui-user-id": A.id})
+    check("user header without the API key: refused", r.status_code == 401, r.status_code)
+    hdr = {**auth, "x-openwebui-user-id": "rate-user", "x-openwebui-user-email": "r@example.org"}
+    codes = [http.post("/v1/chat/completions", json=body, headers=hdr).status_code for _ in range(7)]
+    check("rate limit per user (5 a minute)", codes[:5] == [200] * 5 and codes[5:] == [429, 429], codes)
+    other = {**auth, "x-openwebui-user-id": "other-user"}
+    check("another user is not limited by it", http.post("/v1/chat/completions", json=body,
+                                                         headers=other).status_code == 200)
+    models = [m["id"] for m in http.get("/v1/models", headers=auth).json()["data"]]
+    check("model list names no private collection", tenancy.PRIVATE not in " ".join(models), models)
+
+# ---------- cache backend ----------
+print(f"cache backend ({cache.kind()})")
+c = cache.client()
+c.set(cache.PREFIX + "t", "1", ex=60)
+check("set/get", (c.get(cache.PREFIX + "t") or b"") in ("1", b"1"))
+check("rate counter counts", cache.allow("counter-user", 2) and cache.allow("counter-user", 2)
+      and not cache.allow("counter-user", 2))
+m = cache._Memory()
+m.set("x", "y", ex=-1)
+check("memory entries expire", m.get("x") is None)
+
+shutil.rmtree(tmp, ignore_errors=True)
+print(f"\n{'all passed' if not failures else f'{failures} FAILED'}")
+sys.exit(1 if failures else 0)

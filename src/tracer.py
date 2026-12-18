@@ -50,6 +50,11 @@ def preset(**attrs) -> None:
     _local.pending = {**getattr(_local, "pending", {}), **attrs}
 
 
+def discard_preset() -> None:
+    """Drop fields set by preset() when no trace follows (a cached answer, say)."""
+    _local.pending = {}
+
+
 def _now_ms(t0: float) -> float:
     return round((time.perf_counter() - t0) * 1000, 1)
 

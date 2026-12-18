@@ -97,15 +97,23 @@ def library(request: str, ctx: Context) -> Reply:
     sub = parts[0].lower() if parts[0].lower() in SUBS else "add"
     args = parts[1:] if parts[0].lower() in SUBS else parts
     sub = "list" if sub == "sources" else sub
-    # the collection may be left out in the tutor (and anywhere when the first word is not one)
-    if ctx.collection and (not args or _folder(args[0]) is None):
-        args = [ctx.collection] + args
-    if not args:
-        return Reply(LIBRARY_HELP)
-    folder = _folder(args[0])
+    find = ctx.folder_for or _folder
+    try:
+        # the collection may be left out in the tutor (and anywhere when the first word is not one)
+        if ctx.collection and (not args or find(args[0]) is None):
+            args = [ctx.collection] + args
+        if not args:
+            return Reply(LIBRARY_HELP)
+        folder = find(args[0])
+    except PermissionError as err:
+        return Reply(f"Not allowed: {err}")
     if folder is None:
         return Reply(f"No collection named {args[0]!r}. Collections: {_names()}")
     rest = args[1:]
+    if ctx.check_item and sub in ("add", "crawl") and rest:
+        why = ctx.check_item(" ".join(rest) if sub == "add" else rest[0])
+        if why:
+            return Reply(f"Not added: {why}")
     if sub == "list":
         return Reply(sources.list_sources(folder))
     if sub == "undo":

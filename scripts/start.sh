@@ -105,6 +105,9 @@ if [ "$WITH_WEBUI" = 1 ]; then
     export DATA_DIR="$ROOT/.webui-data"
     export WEBUI_ADMIN_EMAIL="$LOGIN_EMAIL" WEBUI_ADMIN_PASSWORD="$LOGIN_PASSWORD" WEBUI_ADMIN_NAME="Admin"
     export ENABLE_SIGNUP=False                    # nobody else can make an account
+    # Multi-user mode (src/tenancy.py): Open WebUI tells the document server who is asking.
+    # Add people in Open WebUI's Admin Panel > Users (sign-up stays off).
+    if [ "${RAG_MULTIUSER:-0}" = 1 ]; then export ENABLE_FORWARD_USER_INFO_HEADERS=True; fi
     export CORS_ALLOW_ORIGIN="http://127.0.0.1:$WEBUI_PORT;http://localhost:$WEBUI_PORT"
     export ENABLE_PERSISTENT_CONFIG=False         # these settings apply on every start
     export ENABLE_OLLAMA_API=False                # show only the document models

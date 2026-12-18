@@ -1,6 +1,7 @@
 # Your documents and everything derived from them stay local
 data/
 collections/
+library/
 removed/
 index_store/
 study/

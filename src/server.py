@@ -55,8 +55,13 @@ import tracer  # noqa: E402
 tracer.SOURCE = "chat"   # who asked, in logs/traces.jsonl
 from config import AUTO_RELOAD  # noqa: E402
 from library import documents_key, open_library  # noqa: E402
+import cache  # noqa: E402
+import tenancy  # noqa: E402
 
-DATA_DIR = Path(os.environ.get("RAG_DATA_DIR") or (ROOT / "collections" if (ROOT / "collections").is_dir()
+# Multi-user mode (src/tenancy.py, RAG_MULTIUSER=1): documents come from RAG_LIBRARY_DIR (common/ and
+# users/<key>/) and every call must name its user; DATA_DIR is then the common folder.
+MULTIUSER = tenancy.MULTIUSER
+DATA_DIR = tenancy.common_dir() if MULTIUSER else Path(os.environ.get("RAG_DATA_DIR") or (ROOT / "collections" if (ROOT / "collections").is_dir()
                                                     else ROOT / "data")).resolve()
 HOST, PORT = "127.0.0.1", int(os.environ.get("RAG_PORT", "8000"))
 API_KEY = os.environ.get("RAG_API_KEY", "")
@@ -77,6 +82,8 @@ WEB_WORDS = {"search online", "search the web", "search web", "yes search online
 
 _library = None
 _library_key = None   # documents_key() when _library was opened
+_libraries = None     # multi-user mode: tenancy.Libraries
+_who = threading.local()   # multi-user mode: the user of the question this thread is answering
 _reload_lock = threading.Lock()
 _thread_lock = None  # created in lifespan (needs a running loop)
 
@@ -174,7 +181,24 @@ def _indexing_note() -> str:
     return ""
 
 
+def current_user():
+    return getattr(_who, "user", None)
+
+
 def get_library():
+    """The open library; in multi-user mode, the library of the user being answered."""
+    if MULTIUSER:
+        global _libraries
+        user = current_user()
+        if user is None:
+            raise PermissionError("no user for this question")
+        if _libraries is None:
+            _libraries = tenancy.Libraries()
+        return _libraries.for_user(user)
+    return _single_library()
+
+
+def _single_library():
     """The open library. Without the watcher (AUTO_RELOAD on but the server started another way,
     as in tests), a document added, changed or removed since it was opened makes it open again
     first: only those files are read and embedded again."""
@@ -192,7 +216,13 @@ def get_library():
 
 
 def model_ids() -> list[str]:
-    names = get_library().names
+    if MULTIUSER:   # the list can be asked for without a user; only the common names are shown
+        global _libraries
+        if _libraries is None:
+            _libraries = tenancy.Libraries()
+        names = _libraries.common_names()
+    else:
+        names = get_library().names
     return [MODEL_ID] + ([f"{MODEL_ID}/{n}" for n in names] if len(names) > 1 else [])
 
 
@@ -372,6 +402,15 @@ def skill_turn(messages: list[dict], collection: str | None) -> str | None:
     if last.startswith("!"):   # in case the chat window keeps "/" for its own commands
         last = "/" + last[1:]
     ctx = skills.Context(get_library=get_library, collection=collection)
+    if MULTIUSER:
+        user = current_user()
+        ctx = skills.Context(get_library=get_library, collection=tenancy.PRIVATE,
+                             folder_for=lambda name: tenancy.folder_for(user, name),
+                             check_item=lambda item: tenancy.check_item(user, item))
+        name = last.split()[0][1:].lower() if skills.is_command(last) else None
+        if name is not None and name not in tenancy.ALLOWED_COMMANDS:
+            return (f"/{name} is not available when several people share this library yet. "
+                    f"Available: /library (your own documents: /library add <web address>), /ask-documents.")
     if skills.is_command(last):
         return _skill_reply(skills.handle(last, ctx))
     prev = text_of(msgs[-2]) if len(msgs) >= 2 and msgs[-2]["role"] == "assistant" else ""
@@ -441,11 +480,19 @@ def library_reply(kind: str) -> str:
     return "\n".join(lines).strip() + f"\n\n_{total} searchable file(s). Folder: {DATA_DIR.name}/_"
 
 
-def respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
+def respond(messages: list[dict], collection: str | None = None, user=None) -> tuple[str, dict]:
     """The whole reply text for these messages, plus {tokens, status} for the log. Blocking.
     Document and model text can carry Markdown images, links or HTML (a planted image makes the
-    chat window fetch an outside address), so the reply goes out with them as plain characters."""
-    text, info = _respond(messages, collection)
+    chat window fetch an outside address), so the reply goes out with them as plain characters.
+    user: the tenancy.User asking (multi-user mode only)."""
+    _who.user = user
+    try:
+        if user is not None:
+            tracer.preset(user=user.key)   # traces name the user by key, never by id or email
+        text, info = _respond(messages, collection)
+    finally:
+        _who.user = None
+        tracer.discard_preset()
     return rag.inert_markdown(text), info
 
 
@@ -478,13 +525,35 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
             shown += f"_{SEARCHING_FOR}{question}_\n\n"
         tracer.preset(typed_question=action["question"], condensed=question != action["question"],
                       condense_ms=round((time.perf_counter() - t) * 1000, 1), condense_tokens=condense_tokens)
-    result = get_library().answer(question, extra_context=action["detail"] or None, collection=collection)
+    lib = get_library()
+    if not lib.indexes:
+        return ("There are no documents to search yet. Add a web page to your own documents with "
+                "/library add <web address>, or ask an admin to add documents to the common library."), \
+            {"status": "empty_library", "tokens": 0}
+    key = _answer_key(question, collection) if not action["detail"] else None
+    hit = cache.get_answer(key) if key else None
+    if hit:
+        tracer.discard_preset()   # no trace for a cached answer
+        return shown + hit["text"], {"status": "answered", "tokens": condense_tokens, "cached": True,
+                                     "condense_tokens": condense_tokens, "collection": hit.get("collection")}
+    result = lib.answer(question, extra_context=action["detail"] or None, collection=collection)
+    if key and result.get("status") == "answered":
+        cache.put_answer(key, {"text": format_result(result), "collection": result.get("collection")})
     tokens = result.get("tokens") or {}
     return shown + format_result(result), {
         "status": result["status"], "tokens": (tokens.get("total") or 0) + condense_tokens,
         "input": tokens.get("input") or 0, "output": tokens.get("output") or 0,
         "condensed": bool(shown), "condense_tokens": condense_tokens, "collection": result.get("collection"),
         "trace_id": result.get("trace_id")}
+
+
+def _answer_key(question: str, collection: str | None) -> str | None:
+    """The answer-cache key for this question (multi-user mode only; see src/cache.py)."""
+    if not MULTIUSER or _libraries is None:
+        return None
+    user = current_user()
+    return cache.answer_key(question, collection, _libraries.common_version(),
+                            user.key, _libraries.private_version(user))
 
 
 # ---------- HTTP ----------
@@ -564,16 +633,26 @@ async def chat(request: Request):
         return JSONResponse({"error": {"message": "body must be JSON with a 'messages' list"}}, status_code=400)
     stream = bool(body.get("stream"))
     model = body.get("model") or MODEL_ID
+    user = None
+    if MULTIUSER:
+        user = tenancy.user_from_headers({k.lower(): v for k, v in request.headers.items()})
+        if user is None:
+            return JSONResponse({"error": {"message": "no user: start Open WebUI with "
+                                           "ENABLE_FORWARD_USER_INFO_HEADERS=True"}}, status_code=403)
+        if not cache.allow(user.key):
+            return JSONResponse({"error": {"message": "too many questions this minute; please wait a moment"}},
+                                status_code=429)
     cid, created, started = f"chatcmpl-{uuid.uuid4().hex[:24]}", int(time.time()), time.time()
 
     async with _thread_lock:  # one question at a time: the index and token meter are shared
         try:
-            text, info = await run_in_threadpool(respond, messages, collection_of(model))
+            text, info = await run_in_threadpool(respond, messages, collection_of(model), user)
         except Exception as err:  # Ollama down, bad document, ...
             print(f"[server] error: {type(err).__name__}: {err}", file=sys.stderr)
             text, info = f"Something went wrong while searching: {type(err).__name__}: {err}", {"status": "error", "tokens": 0}
     last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
     log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
+         **({"user": user.key} if user else {}),
          "seconds": round(time.time() - started, 2)})
 
     if not stream:
@@ -597,8 +676,16 @@ async def chat(request: Request):
 async def lifespan(app):
     global _thread_lock
     _thread_lock = asyncio.Lock()
-    await run_in_threadpool(get_library)
-    start_watcher()
+    if MULTIUSER:
+        if not API_KEY:
+            raise SystemExit("RAG_MULTIUSER=1 needs RAG_API_KEY: the user headers are trusted only on calls "
+                             "that carry the key (see src/tenancy.py)")
+        await run_in_threadpool(model_ids)   # opens the common collections
+        print(f"[server] multi-user mode: library {tenancy.LIBRARY_DIR}, cache {cache.kind()}",
+              file=sys.stderr, flush=True)
+    else:
+        await run_in_threadpool(get_library)
+        start_watcher()
     import warmup
     warmup.start_background()   # load the models now, not at the first question
     print(f"[server] ready: http://{HOST}:{PORT}/v1  (model id: {MODEL_ID})", file=sys.stderr, flush=True)

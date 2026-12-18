@@ -82,7 +82,7 @@ Each collection can have a `collection.json` with a description, a one-line "abo
 Offline tests need no Ollama:
 
 ```bash
-for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck test_models test_workers test_research; do python tests/$t.py; done
+for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck test_models test_workers test_research test_multiuser; do python tests/$t.py; done
 ```
 
 `tests/test_generation.py` measures accuracy against the real models. Public test documents and question sets are in [`tests/public/`](tests/public/SOURCES.md): an IRS publication (included) and an OpenStax textbook chapter (a script makes it from the book). For your own documents, write your own question files; they stay local (`.gitignore`).
@@ -113,6 +113,20 @@ Both servers listen only on this computer (127.0.0.1). Web pages open in your br
 
 `scripts/uninstall.sh` removes the key and the saved password with the rest of `.install/`; `scripts/start.sh` makes new ones next time. `scripts/uninstall.sh --all` also removes the account and Open WebUI's chats in `.webui-data/`.
 
+## Several users (experimental, phase 1)
+
+`RAG_MULTIUSER=1 scripts/start.sh` serves several people from one machine:
+
+- Documents live in `library/common/<collection>/` (everyone searches these) and `library/users/<key>/` (one person's own documents; nobody else searches them). `RAG_LIBRARY_DIR` moves the folder.
+- People sign in to Open WebUI; add them in its Admin Panel > Users. Open WebUI tells the document server who is asking, and the server trusts that only on calls carrying its own key.
+- `/library add <web address>` saves a page to your own documents. Only admins (`RAG_ADMINS=you@example.org`, a comma-separated list of sign-in emails) add to common: `/library add common <file or address>` or `/library add <collection> ...`. You can also copy files into `library/common/<collection>/` yourself.
+- Each person's documents have their own index, so one person's search cannot reach another's. `tests/test_multiuser.py` tries every route to check it.
+- `RAG_USER_RATE` limits questions per person per minute (default 20). An answer to a question that only touched the common library is kept for a day (`RAG_ANSWER_CACHE_SECONDS`, 0 = off), so the same question from someone else costs no model time.
+- `RAG_VALKEY_URL=valkey://localhost:6379/0` (with `pip install valkey`) keeps those counters and answers in Valkey, shared by several server instances. Without it they live in the server's memory.
+- `deploy/nginx.conf.example` shows a reverse proxy in front of Open WebUI with HTTPS and rate limits, for when other machines need to reach it.
+
+Not yet in this mode: study guides, research and web import (they write to folders everyone shares), uploading PDFs from the chat window, and answering several questions at once. The design and the next phases: the multi-user design review.
+
 ## Status
 
-A personal learning project, built step by step with an AI assistant and measured at each step. It is single-user. Expect rough edges.
+A personal learning project, built step by step with an AI assistant and measured at each step. Single-user by default; several users is experimental. Expect rough edges.
