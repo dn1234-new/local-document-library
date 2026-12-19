@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
@@ -256,7 +257,20 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
       check("upload without a user refused", r.status_code == 403, r.status_code)
       r = http.post("/v1/library/upload", headers={"x-openwebui-user-id": U.id}, json={"filename": "a.txt", "content": ""})
       check("upload without the key refused", r.status_code == 401, r.status_code)
+      def wait_indexed(u):
+          for _ in range(600):
+              if tenancy.indexing_status(tenancy.user_dir(u)) is None:
+                  return True
+              time.sleep(0.1)
+          return False
       q = {"model": "document-search", "messages": [{"role": "user", "content": "What is the heron password?"}]}
+      tenancy._set_status(tenancy.user_dir(U), ["big-book.pdf"], step="reading scanned pages: 40% done")
+      t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": U.id}, json=q).json()
+      t = t["choices"][0]["message"]["content"]
+      check("while a file is being read, the reply says so at once", "Still reading **big-book.pdf" in t
+            and "40% done" in t and "Added to your documents" not in t, t[:200])
+      cache.client().delete(tenancy.INDEXING_KEY + tenancy.user_dir(U).name)
+      check("indexing finishes and the status clears", wait_indexed(U))
       t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": U.id}, json=q).json()
       t = t["choices"][0]["message"]["content"]
       check("next answer says the file was added, and finds it", "Added to your documents: evil_notes.txt" in t
@@ -278,13 +292,14 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
       check("attach-time upload needs the key", put(L.id, "a.txt", b"a", key={}).status_code == 401)
       check("attach-time upload needs a user", http.put("/v1/library/process", content=b"a",
             headers={**auth, "x-filename": "a.txt"}).status_code == 403)
+      check("attach-time indexing finishes", wait_indexed(L))
       t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": L.id},
                     json={"model": "document-search", "messages": [{"role": "user", "content": "What is the owl code?"}]}).json()
       tagged = {"role": "user", "content": '<attached_files>\n<file type="file" id="1" name="owl.txt"/>\n'
                 '</attached_files>\n\nWhat is the owl code?'}
       check("Open WebUI's attached-file list is not part of the question",
             server.text_of(tagged) == "What is the owl code?", server.text_of(tagged))
-      check("attach-time upload is found by the next question", "7731" in t["choices"][0]["message"]["content"])
+      check("attach-time upload is found by the next question", "7731" in t["choices"][0]["message"]["content"], t["choices"][0]["message"]["content"][:300])
       models = [m["id"] for m in http.get("/v1/models", headers=auth).json()["data"]]
       check("model list names no private collection", tenancy.PRIVATE not in " ".join(models), models)
 

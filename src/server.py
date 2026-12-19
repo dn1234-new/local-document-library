@@ -535,13 +535,27 @@ def respond(messages: list[dict], collection: str | None = None, user=None) -> t
         if user is not None:
             tracer.preset(user=user.key)   # traces name the user by key, never by id or email
         last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
-        note = "" if is_background_task(last) else upload_note(user)   # not into a chat-title request
+        task = is_background_task(last)
+        busy = None if task or user is None else tenancy.indexing_status(tenancy.user_dir(user))
+        if busy:   # the user's new file is not searchable yet: say so now instead of a long silent wait
+            return rag.inert_markdown(still_reading(busy)), {"status": "indexing", "tokens": 0}
+        note = "" if task else upload_note(user)   # not into a chat-title request
         text, info = _respond(messages, collection)
         text = note + text
     finally:
         _who.user = None
         tracer.discard_preset()
     return rag.inert_markdown(text), info
+
+
+def still_reading(st: dict) -> str:
+    """The reply while a user's new files are being read (tenancy.indexing_status)."""
+    names = ", ".join(st.get("files") or []) or "your new document"
+    mins = int((time.time() - (st.get("since") or time.time())) // 60)
+    since = "just now" if mins < 1 else f"{mins} min ago"
+    step = f" Now {st['step']}." if st.get("step") else ""
+    return (f"_Still reading **{names}** (started {since}).{step} A large or scanned book can take "
+            f"10 minutes or more. Please wait, then ask your question again: the answer will include it._")
 
 
 def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
@@ -674,7 +688,7 @@ async def upload(request: Request):
     except Exception:
         return JSONResponse({"error": {"message": "body must be JSON with filename and base64 content"}},
                             status_code=400)
-    how = tenancy.request_index(tenancy.user_dir(user))   # read it now, not at the next question
+    how = tenancy.request_index(tenancy.user_dir(user), [name])   # read it now, not at the next question
     print(f"[server] upload: {name} for user {user.key} (indexing: {how})", file=sys.stderr, flush=True)
     return JSONResponse({"saved": name})
 
@@ -704,7 +718,7 @@ async def process(request: Request):
         name = await run_in_threadpool(save_upload, user, filename, data)
     except ValueError as err:
         return JSONResponse({"error": {"message": str(err)}}, status_code=400)
-    how = tenancy.request_index(tenancy.user_dir(user))
+    how = tenancy.request_index(tenancy.user_dir(user), [name])
     print(f"[server] upload: {name} for user {user.key} (indexing: {how})", file=sys.stderr, flush=True)
     return JSONResponse({"page_content": f"{UPLOAD_MARK} {name} was added to your own documents. "
                                          "Questions search it once it is read.",

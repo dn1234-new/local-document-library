@@ -25,8 +25,10 @@ searched in all of that user's collections together, which builds an in-memory c
 several indexes without copying them.
 """
 import hashlib
+import json
 import os
 import re
+import time
 import sys
 import threading
 from collections import OrderedDict
@@ -253,16 +255,76 @@ def open_locked(folder: str, store_name: str | None = None):
 INDEX_QUEUE = "ldl:index-jobs"
 
 
-def index_now(folder: Path) -> None:
-    """Read new or changed files of this folder into its store, so the next question finds them ready."""
-    from library import store_name
-    open_locked(str(folder), store_name=store_name(folder))
+INDEXING_KEY = "ldl:indexing:"   # + folder name: {"files", "since", "step"} while a folder is being read
+INDEXING_TTL = 120                 # renewed every few seconds while reading: a crashed job is soon forgotten
+QUEUED_TTL = 1800                  # a job waiting for the indexing worker
+_jobs_here = 0                     # folders being read in this process (for the progress figure)
+_jobs_lock = threading.Lock()
 
 
-def request_index(folder: Path) -> str:
-    """Index a folder soon, without making the caller wait: a job for the indexing worker
-    (src/indexer.py) when Valkey is in use, else a thread in this process. Returns which."""
+def _set_status(folder: Path, files: list[str] | None = None, step: str | None = None,
+                ttl: int = INDEXING_TTL) -> None:
     import cache
+    key = INDEXING_KEY + Path(folder).name
+    try:
+        old = json.loads(cache.client().get(key) or "{}")
+    except (TypeError, ValueError):
+        old = {}
+    st = {"files": sorted(set(old.get("files", [])) | set(files or [])), "since": old.get("since") or time.time(),
+          "step": step if step is not None else old.get("step", "")}
+    cache.client().set(key, json.dumps(st), ex=ttl)
+
+
+def indexing_status(folder: Path) -> dict | None:
+    """{"files", "since", "step"} while this folder's new files are being read, else None
+    (shared through Valkey, so every server sees what the indexing worker is doing)."""
+    import cache
+    raw = cache.client().get(INDEXING_KEY + Path(folder).name)
+    try:
+        return json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+def index_now(folder: Path) -> None:
+    """Read new or changed files of this folder into its store, so the next question finds them ready.
+    While it runs, indexing_status(folder) says so, with the current step every few seconds."""
+    global _jobs_here
+    import cache
+    import progress
+    from library import store_name
+    done = threading.Event()
+
+    def report():   # progress.CURRENT is per process: shown only while this is the one job here
+        while not done.wait(5):
+            cur = progress.CURRENT
+            with _jobs_lock:
+                alone = _jobs_here == 1
+            step = (f"{cur['what'].lower()}: {cur['done'] * 100 // max(cur['total'], 1)}% done"
+                    if cur and alone else "")
+            _set_status(folder, step=step)
+
+    with _jobs_lock:
+        _jobs_here += 1
+    _set_status(folder)
+    reporter = threading.Thread(target=report, daemon=True, name="index-status")
+    reporter.start()
+    try:
+        open_locked(str(folder), store_name=store_name(folder))
+    finally:
+        done.set()
+        reporter.join()   # its last write must not land after the delete below
+        with _jobs_lock:
+            _jobs_here -= 1
+        cache.client().delete(INDEXING_KEY + Path(folder).name)
+
+
+def request_index(folder: Path, files: list[str] | None = None) -> str:
+    """Index a folder soon, without making the caller wait: a job for the indexing worker
+    (src/indexer.py) when Valkey is in use, else a thread in this process. Returns which.
+    files: the names being added, for the "still being read" note (indexing_status)."""
+    import cache
+    _set_status(folder, files, ttl=QUEUED_TTL)
     if cache.kind() == "valkey":
         cache.client().rpush(INDEX_QUEUE, str(Path(folder).resolve()))
         return "queued"

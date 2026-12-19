@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -34,7 +35,17 @@ def _load_pdf(path: Path) -> tuple[list[Document], int]:
         if first is None and len(scanned) > 1:
             if workers.cpu_workers() > 1:
                 os.environ.setdefault("OMP_THREAD_LIMIT", "1")   # one core per tesseract, not all of them each
-            rest = workers.map_threads(lambda d: _ocr_page(path, d), scanned[1:])
+            from progress import Progress
+            shown = Progress("Reading scanned pages", len(scanned), "pages")
+            count, lock = [1], threading.Lock()
+
+            def one(d):
+                err = _ocr_page(path, d)
+                with lock:
+                    count[0] += 1
+                    shown.update(count[0])
+                return err
+            rest = workers.map_threads(one, scanned[1:])
         results = [first] + rest
         for d, err in zip(scanned, results):
             if err is None:

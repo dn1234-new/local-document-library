@@ -61,6 +61,10 @@ class _Memory:
             self._data[key] = (item[0] if item else 0, n)
             return n
 
+    def delete(self, key):
+        with self._lock:
+            self._data.pop(key, None)
+
     def expire(self, key, seconds):
         with self._lock:
             item = self._live(key)
