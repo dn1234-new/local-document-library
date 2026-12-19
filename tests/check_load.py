@@ -114,6 +114,12 @@ def main():
         raise SystemExit("Put the IRS publication in library/common/irs/ first: "
                          "mkdir -p library/common/irs && cp tests/public/p501.pdf library/common/irs/")
     (ROOT / "logs").mkdir(exist_ok=True)
+    if not os.environ.get("RAG_CONCURRENT"):
+        import workers
+        if workers.model_slots() <= 1:
+            raise SystemExit("Ollama answers one question at a time here (OLLAMA_NUM_PARALLEL is not set), "
+                             "so there is nothing to compare. Set it, restart Ollama, then run this again:\n"
+                             "  launchctl setenv OLLAMA_NUM_PARALLEL 2")
     before = set((tenancy.LIBRARY_DIR / "users").glob("*")) if (tenancy.LIBRARY_DIR / "users").is_dir() else set()
     try:
         one = run(1)
