@@ -192,6 +192,10 @@ if [ "$WITH_WEBUI" = 1 ]; then
     if [ "${RAG_MULTIUSER:-0}" = 1 ]; then
       export ENABLE_FORWARD_USER_INFO_HEADERS=True BYPASS_MODEL_ACCESS_CONTROL=True BYPASS_EMBEDDING_AND_RETRIEVAL=True
       export FORWARD_USER_INFO_HEADER_JWT_SECRET="$RAG_USER_JWT_SECRET"   # signed user identity (src/tenancy.py)
+      # A file goes to our server the moment it is attached (PUT /v1/library/process), so Open WebUI
+      # never reads it itself: that took minutes for a big PDF.
+      export CONTENT_EXTRACTION_ENGINE=external EXTERNAL_DOCUMENT_LOADER_URL="http://127.0.0.1:$RAG_PORT/v1/library"
+      export EXTERNAL_DOCUMENT_LOADER_API_KEY="$RAG_API_KEY"
     fi
     export CORS_ALLOW_ORIGIN="http://127.0.0.1:$WEBUI_PORT;http://localhost:$WEBUI_PORT"
     export ENABLE_PERSISTENT_CONFIG=False         # these settings apply on every start

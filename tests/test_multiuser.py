@@ -265,6 +265,22 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
       check("the note is shown once", "Added to your documents" not in t2["choices"][0]["message"]["content"])
       t3 = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": "someone-else"}, json=q).json()
       check("another user cannot find the uploaded file", "5150" not in t3["choices"][0]["message"]["content"])
+      # Open WebUI's external document loader (start.sh): raw bytes by PUT, the stored name in X-Filename
+      L = tenancy.User("loader-id")
+      def put(uid, name, data, key=auth):
+          return http.put("/v1/library/process", content=data, headers={**key, "x-openwebui-user-id": uid,
+                          "content-type": "text/plain", "x-filename": name})
+      r = put(L.id, "0f8c4db1-94b2-4df5-8236-8cc03f6029f5_owl%20facts.txt", b"The owl code is 7731.")
+      check("attach-time upload saved under the user's own name", r.status_code == 200
+            and (tenancy.user_dir(L) / "owl_facts.txt").exists()
+            and r.json()["page_content"].startswith(server.UPLOAD_MARK), r.text)
+      check("attach-time upload refuses a wrong type", put(L.id, "x_run.sh", b"echo").status_code == 400)
+      check("attach-time upload needs the key", put(L.id, "a.txt", b"a", key={}).status_code == 401)
+      check("attach-time upload needs a user", http.put("/v1/library/process", content=b"a",
+            headers={**auth, "x-filename": "a.txt"}).status_code == 403)
+      t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": L.id},
+                    json={"model": "document-search", "messages": [{"role": "user", "content": "What is the owl code?"}]}).json()
+      check("attach-time upload is found by the next question", "7731" in t["choices"][0]["message"]["content"])
       models = [m["id"] for m in http.get("/v1/models", headers=auth).json()["data"]]
       check("model list names no private collection", tenancy.PRIVATE not in " ".join(models), models)
 

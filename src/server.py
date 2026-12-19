@@ -674,6 +674,38 @@ async def upload(request: Request):
     return JSONResponse({"saved": name})
 
 
+UPLOAD_MARK = "[Local Document Library]"   # starts the text Open WebUI keeps for a file we took
+
+
+async def process(request: Request):
+    """PUT /v1/library/process: Open WebUI's "external document loader" (start.sh points
+    CONTENT_EXTRACTION_ENGINE=external here in multi-user mode). Open WebUI sends each file the
+    moment it is attached, raw, with the sender's signed identity and our API key. The file goes
+    into the sender's own documents and indexing starts at once; Open WebUI gets back one short
+    line instead of the file's text, so it never reads or embeds the file itself."""
+    from urllib.parse import unquote
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    if not MULTIUSER:
+        return JSONResponse({"error": {"message": "uploads are for multi-user mode"}}, status_code=404)
+    user = tenancy.user_from_headers({k.lower(): v for k, v in request.headers.items()})
+    if user is None:
+        return JSONResponse({"error": {"message": "no user"}}, status_code=403)
+    filename = re.sub(r"^[0-9a-fA-F-]{36}_", "", unquote(request.headers.get("x-filename", "")))
+    if int(request.headers.get("content-length") or 0) > UPLOAD_MAX_MB * 1024 * 1024:
+        return JSONResponse({"error": {"message": f"{filename} is larger than {UPLOAD_MAX_MB} MB"}}, status_code=413)
+    data = await request.body()
+    try:
+        name = await run_in_threadpool(save_upload, user, filename, data)
+    except ValueError as err:
+        return JSONResponse({"error": {"message": str(err)}}, status_code=400)
+    how = tenancy.request_index(tenancy.user_dir(user))
+    print(f"[server] upload: {name} for user {user.key} (indexing: {how})", file=sys.stderr, flush=True)
+    return JSONResponse({"page_content": f"{UPLOAD_MARK} {name} was added to your own documents. "
+                                         "Questions search it once it is read.",
+                         "metadata": {"source": name}})
+
+
 # ---------- HTTP ----------
 
 def refused(method: str, headers: dict[str, str]) -> tuple[int, str] | None:
@@ -834,7 +866,8 @@ async def dashboard(request: Request):
     return HTMLResponse(await run_in_threadpool(dash.build))
 
 
-app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"]), Route("/v1/library/upload", upload, methods=["POST"])],
+app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"]), Route("/v1/library/upload", upload, methods=["POST"]),
+                         Route("/v1/library/process", process, methods=["PUT"])],
                 lifespan=lifespan, middleware=[Middleware(LocalOnly)])
 
 if __name__ == "__main__":

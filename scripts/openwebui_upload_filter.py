@@ -1,7 +1,7 @@
 """
 title: Local Document Library uploads
 description: Files attached in the chat go to the sender's own documents in the Local Document Library (multi-user mode).
-version: 2
+version: 3
 """
 # This file is an Open WebUI "filter function". scripts/webui_functions.py installs it into Open WebUI
 # (Admin Panel > Functions) when scripts/start.sh runs with RAG_MULTIUSER=1; it runs inside Open WebUI,
@@ -88,6 +88,8 @@ class Filter:
             f = await Files.get_file_by_id_and_user_id(fid, __user__["id"])   # only the sender's own files
             if f is None or not f.path:
                 continue
+            if str((f.data or {}).get("content") or "").startswith("[Local Document Library]"):
+                continue   # the server already took it when it was attached (start.sh: external loader)
             if __event_emitter__:
                 await __event_emitter__({"type": "status", "data": {"description": f"Adding {f.filename}...",
                                                                      "done": False}})
