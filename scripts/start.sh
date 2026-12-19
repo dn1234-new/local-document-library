@@ -108,7 +108,10 @@ if [ "$WITH_WEBUI" = 1 ]; then
     # Multi-user mode (src/tenancy.py): Open WebUI tells the document server who is asking.
     # Add people in Open WebUI's Admin Panel > Users (sign-up stays off).
     # Open WebUI shows a model only to admins until it is shared; here every signed-in user may use it.
-    if [ "${RAG_MULTIUSER:-0}" = 1 ]; then export ENABLE_FORWARD_USER_INFO_HEADERS=True BYPASS_MODEL_ACCESS_CONTROL=True; fi
+    # Attached files go to our server (scripts/openwebui_upload_filter.py), so Open WebUI does not embed them.
+    if [ "${RAG_MULTIUSER:-0}" = 1 ]; then
+      export ENABLE_FORWARD_USER_INFO_HEADERS=True BYPASS_MODEL_ACCESS_CONTROL=True BYPASS_EMBEDDING_AND_RETRIEVAL=True
+    fi
     export CORS_ALLOW_ORIGIN="http://127.0.0.1:$WEBUI_PORT;http://localhost:$WEBUI_PORT"
     export ENABLE_PERSISTENT_CONFIG=False         # these settings apply on every start
     export ENABLE_OLLAMA_API=False                # show only the document models
@@ -125,6 +128,10 @@ if [ "$WITH_WEBUI" = 1 ]; then
   PIDS+=($!)
   echo "$!" >> "$STATE/pids"
   wait_for "http://127.0.0.1:$WEBUI_PORT/health" 300 "Open WebUI" "$STATE/webui.log"
+  if [ "${RAG_MULTIUSER:-0}" = 1 ]; then   # file uploads from the chat window (multi-user mode)
+    .webui/bin/python -I scripts/webui_functions.py "http://127.0.0.1:$WEBUI_PORT" "$STATE" \
+      || echo "Warning: the upload filter could not be installed; attached files will not be added."
+  fi
   URL="http://127.0.0.1:$WEBUI_PORT"
   if [ "$(uname -s)" = Darwin ]; then open "$URL"; elif command -v xdg-open >/dev/null; then xdg-open "$URL" >/dev/null 2>&1 || true; fi
 fi

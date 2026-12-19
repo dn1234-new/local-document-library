@@ -210,6 +210,33 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
       other = {**auth, "x-openwebui-user-id": "other-user"}
       check("another user is not limited by it", http.post("/v1/chat/completions", json=body,
                                                            headers=other).status_code == 200)
+      import base64 as b64
+
+      def up(uid, name, data):
+          return http.post("/v1/library/upload", headers={**auth, "x-openwebui-user-id": uid},
+                           json={"filename": name, "content": b64.b64encode(data).decode()})
+      U = tenancy.User("uploader-id")
+      r = up(U.id, "../../evil notes.txt", b"The heron password is 5150.")
+      saved = r.json().get("saved")
+      check("upload saved inside the user's own folder, name cleaned", r.status_code == 200 and saved == "evil_notes.txt"
+            and (tenancy.user_dir(U) / saved).exists(), r.text)
+      check("same file again is not added twice", up(U.id, "evil notes.txt", b"The heron password is 5150.").json()
+            .get("saved") == "evil_notes.txt" and len(list(tenancy.user_dir(U).glob("*.txt"))) == 1)
+      r = up(U.id, "run.sh", b"echo hi")
+      check("unsupported file type refused", r.status_code == 400, r.text)
+      r = http.post("/v1/library/upload", headers=auth, json={"filename": "a.txt", "content": ""})
+      check("upload without a user refused", r.status_code == 403, r.status_code)
+      r = http.post("/v1/library/upload", headers={"x-openwebui-user-id": U.id}, json={"filename": "a.txt", "content": ""})
+      check("upload without the key refused", r.status_code == 401, r.status_code)
+      q = {"model": "document-search", "messages": [{"role": "user", "content": "What is the heron password?"}]}
+      t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": U.id}, json=q).json()
+      t = t["choices"][0]["message"]["content"]
+      check("next answer says the file was added, and finds it", "Added to your documents: evil_notes.txt" in t
+            and "5150" in t, t[:200])
+      t2 = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": U.id}, json=q).json()
+      check("the note is shown once", "Added to your documents" not in t2["choices"][0]["message"]["content"])
+      t3 = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": "someone-else"}, json=q).json()
+      check("another user cannot find the uploaded file", "5150" not in t3["choices"][0]["message"]["content"])
       models = [m["id"] for m in http.get("/v1/models", headers=auth).json()["data"]]
       check("model list names no private collection", tenancy.PRIVATE not in " ".join(models), models)
 

@@ -501,7 +501,10 @@ def respond(messages: list[dict], collection: str | None = None, user=None) -> t
     try:
         if user is not None:
             tracer.preset(user=user.key)   # traces name the user by key, never by id or email
+        last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+        note = "" if is_background_task(last) else upload_note(user)   # not into a chat-title request
         text, info = _respond(messages, collection)
+        text = note + text
     finally:
         _who.user = None
         tracer.discard_preset()
@@ -566,6 +569,80 @@ def _answer_key(question: str, collection: str | None) -> str | None:
     user = current_user()
     return cache.answer_key(question, collection, _libraries.common_version(),
                             user.key, _libraries.private_version(user))
+
+
+# ---------- uploads (multi-user phase 2b) ----------
+
+UPLOAD_MAX_MB = int(os.environ.get("RAG_UPLOAD_MAX_MB", "50"))      # one file
+USER_MAX_MB = int(os.environ.get("RAG_USER_MAX_MB", "500"))         # all of one user's documents
+_recent_uploads: dict[str, list[str]] = {}   # user key -> files added since their last reply
+
+
+def upload_note(user) -> str:
+    """A line for the top of the next reply: files this user just added."""
+    names = _recent_uploads.pop(user.key, None) if user is not None else None
+    return f"_Added to your documents: {', '.join(names)}. This answer searches them too._\n\n" if names else ""
+
+
+def save_upload(user, filename: str, data: bytes) -> str:
+    """Put an uploaded file into the user's own documents (recorded, so /library undo removes it).
+    Returns the name it was saved under. ValueError with the reason when refused."""
+    import hashlib
+    import tempfile
+    import sources
+    from loader import SUPPORTED
+    name = re.sub(r"[^\w.-]+", "_", Path(filename or "").name).strip("._") or "document"
+    suffix = Path(name).suffix.lower()
+    if suffix not in SUPPORTED:
+        raise ValueError(f"{filename}: only {', '.join(sorted(SUPPORTED))} files can be searched")
+    if len(data) > UPLOAD_MAX_MB * 1024 * 1024:
+        raise ValueError(f"{filename} is larger than {UPLOAD_MAX_MB} MB")
+    folder = tenancy.user_dir(user, create=True)
+    used = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+    if used + len(data) > USER_MAX_MB * 1024 * 1024:
+        raise ValueError(f"your documents would pass {USER_MAX_MB} MB; remove some with /library remove")
+    digest = hashlib.sha256(data).hexdigest()
+    stem, n = Path(name).stem, 1
+    while (folder / name).exists():
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest:
+            return name   # the same file again (Open WebUI sends a chat's files with later messages too)
+        n += 1
+        name = f"{stem}-{n}{suffix}"
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp) / name
+        staged.write_bytes(data)
+        report = sources.add_files(folder, [str(staged)])
+    if not any(line.startswith("added") for line in report):
+        raise ValueError("; ".join(report))
+    _recent_uploads.setdefault(user.key, []).append(name)
+    return name
+
+
+async def upload(request: Request):
+    """POST /v1/library/upload {"filename", "content": base64}: called by the Open WebUI filter
+    (scripts/openwebui_upload_filter.py) for each file attached in the chat, with the user's headers."""
+    import base64
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    if not MULTIUSER:
+        return JSONResponse({"error": {"message": "uploads are for multi-user mode; copy files into the "
+                                       "documents folder instead"}}, status_code=404)
+    user = tenancy.user_from_headers({k.lower(): v for k, v in request.headers.items()})
+    if user is None:
+        return JSONResponse({"error": {"message": "no user"}}, status_code=403)
+    if int(request.headers.get("content-length") or 0) > (UPLOAD_MAX_MB * 1024 * 1024) * 4 // 3 + 4096:
+        return JSONResponse({"error": {"message": f"larger than {UPLOAD_MAX_MB} MB"}}, status_code=413)
+    try:
+        body = await request.json()
+        data = base64.b64decode(body["content"], validate=True)
+        name = await run_in_threadpool(save_upload, user, str(body.get("filename") or ""), data)
+    except ValueError as err:
+        return JSONResponse({"error": {"message": str(err)}}, status_code=400)
+    except Exception:
+        return JSONResponse({"error": {"message": "body must be JSON with filename and base64 content"}},
+                            status_code=400)
+    print(f"[server] upload: {name} for user {user.key}", file=sys.stderr, flush=True)
+    return JSONResponse({"saved": name})
 
 
 # ---------- HTTP ----------
@@ -728,7 +805,7 @@ async def dashboard(request: Request):
     return HTMLResponse(await run_in_threadpool(dash.build))
 
 
-app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"])],
+app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"]), Route("/v1/library/upload", upload, methods=["POST"])],
                 lifespan=lifespan, middleware=[Middleware(LocalOnly)])
 
 if __name__ == "__main__":

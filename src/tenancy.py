@@ -104,7 +104,8 @@ class Libraries:
         self._common_key = None
         self._common: dict = {}            # {collection name: rag.Index}, shared by all users
         self._common_lib = None            # library.Library over the common collections only
-        self._users: OrderedDict = OrderedDict()   # user key -> (versions, Library)
+        self._users: OrderedDict = OrderedDict()   # user key -> (private version, Library, common indexes)
+        self._user_locks: dict[str, threading.Lock] = {}
 
     # ---------- common ----------
 
@@ -125,7 +126,7 @@ class Libraries:
                 indexes[name] = self._open(str(sub), store_name=store_name(sub))
         self._common, self._common_key = indexes, key
         self._common_lib = Library(dict(indexes))
-        self._users.clear()   # every user library holds the old common indexes
+        self._users.clear()   # every user library holds the old common indexes (also checked in for_user)
 
     def common_names(self) -> list[str]:
         with self._lock:
@@ -150,26 +151,33 @@ class Libraries:
         return hashlib.sha1(repr(documents_key(str(folder))).encode()).hexdigest()[:16]
 
     def for_user(self, user: User):
-        """The library this user searches: the common collections, plus "my-documents" if they have any."""
+        """The library this user searches: the common collections, plus "my-documents" if they have any.
+        Reading a user's new files holds only that user's lock, so other users are not kept waiting."""
         from library import Library, store_name
         with self._lock:
             self._load_common()
-            _note_owner(user, self.root)
+            common, common_lib = self._common, self._common_lib
+            ulock = self._user_locks.setdefault(user.key, threading.Lock())
+        _note_owner(user, self.root)
+        with ulock:
             private = self.private_version(user)
             if private is None:
-                self._users.pop(user.key, None)
-                return self._common_lib
-            cached = self._users.get(user.key)
-            if cached and cached[0] == private:
-                self._users.move_to_end(user.key)
-                return cached[1]
+                with self._lock:
+                    self._users.pop(user.key, None)
+                return common_lib
+            with self._lock:
+                cached = self._users.get(user.key)
+                if cached and cached[0] == private and cached[2] is common:
+                    self._users.move_to_end(user.key)
+                    return cached[1]
             folder = user_dir(user, self.root)
-            indexes = dict(self._common)
-            indexes[PRIVATE] = self._open(str(folder), store_name=store_name(folder))
+            indexes = dict(common)
+            indexes[PRIVATE] = self._open(str(folder), store_name=store_name(folder))   # slow part, no shared lock
             lib = Library(indexes)
-            self._users[user.key] = (private, lib)
-            while len(self._users) > MAX_OPEN_USERS:
-                self._users.popitem(last=False)
+            with self._lock:
+                self._users[user.key] = (private, lib, common)
+                while len(self._users) > MAX_OPEN_USERS:
+                    self._users.popitem(last=False)
             return lib
 
     def open_users(self) -> int:

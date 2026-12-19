@@ -125,7 +125,10 @@ Both servers listen only on this computer (127.0.0.1). Web pages open in your br
 - `RAG_VALKEY_URL=valkey://localhost:6379/0` (with `pip install valkey`) keeps those counters and answers in Valkey, shared by several server instances. Without it they live in the server's memory.
 - `deploy/nginx.conf.example` shows a reverse proxy in front of Open WebUI with HTTPS and rate limits, for when other machines need to reach it.
 
-Not yet in this mode: study guides, research and web import (they write to folders everyone shares), uploading PDFs from the chat window, and answering several questions at once. The design and the next phases: the multi-user design review.
+- Files attached in Open WebUI's chat window go to the sender's own documents (with page numbers): start.sh installs a small Open WebUI filter (`scripts/openwebui_upload_filter.py`) that hands them to this server. Limits: `RAG_UPLOAD_MAX_MB` per file (50), `RAG_USER_MAX_MB` per person (500).
+- Several questions are answered at once (`RAG_CONCURRENT`, default Ollama's parallel slots); more wait in a queue where people take turns, at most 3 waiting each (`RAG_QUEUE_PER_USER`). `tests/check_load.py` measures it on the real models.
+
+Not yet in this mode: study guides, research and web import (they write to folders everyone shares). The design and the next phases: the multi-user design review.
 
 ## Status
 
