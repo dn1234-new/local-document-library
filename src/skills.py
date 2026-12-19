@@ -252,6 +252,16 @@ class Context:
     # PermissionError), and why an item to add is refused (None = allowed). None = the single-user rules.
     folder_for: Callable[[str], object] | None = None
     check_item: Callable[[str], str | None] | None = None
+    # Multi-user mode: the folder a collection name means for READING (study guides); where a folder's
+    # study guide lives; why the user may not build one (None = may); where research runs go; and
+    # long_job(), a context manager for minutes-long work that raises RuntimeError("why") when the
+    # server is too busy. paths=False: replies name no files on the server's disk.
+    read_folder: Callable[[str], object] | None = None
+    study_dir: Callable[[object], object] | None = None
+    may_build: Callable[[object], str | None] | None = None
+    research_dir: object | None = None
+    long_job: Callable[[], object] | None = None
+    paths: bool = True
 
 
 def _log(entry: dict) -> None:

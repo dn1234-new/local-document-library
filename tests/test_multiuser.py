@@ -176,8 +176,36 @@ r = ask(ADMIN, f"/library add handbook {outside}")
 check("an admin can add a file to a common collection", (LIB / "common" / "handbook" / "outside.txt").exists(), r)
 r = ask(B, "/library remove ../" + tenancy.user_dir(A).name + "/notes.txt")
 check("a user cannot remove another user's file", (tenancy.user_dir(A) / "notes.txt").exists(), r)
-r = ask(B, "/research what is in the vault")
+r = ask(B, "/web-import https://example.org/")
 check("commands that write shared folders are off", "not available" in r, r)
+
+# ---------- study guides and research per user (phase 2c) ----------
+print("study guides and research")
+tenancy.STUDY_DIR = tmp / "study"
+tenancy.RESEARCH_DIR = tmp / "research"
+check("each user's own guide in their own folder", tenancy.study_dir(A, tenancy.user_dir(A))
+      != tenancy.study_dir(B, tenancy.user_dir(B)))
+check("one shared guide per common collection", tenancy.study_dir(A, LIB / "common" / "handbook")
+      == tenancy.study_dir(B, LIB / "common" / "handbook"))
+r = ask(B, "/study-guide handbook")
+check("a user cannot start building a common guide", "only an admin" in r, r)
+r = ask(ADMIN, "/study-guide handbook")
+code = server.CONFIRM_TAG.search(r)
+check("an admin is asked to confirm building it", code is not None, r)
+r = ask(B, "yes", [{"role": "user", "content": "/study-guide handbook"}, {"role": "assistant", "content": r}])
+check("another user cannot confirm someone else's build", "Build" not in r and "built" not in r.lower(), r[:200])
+check("the admin's confirmation is still waiting", code.group(1) in server._pending)
+r = ask(A, "/study-guide my-documents")
+check("a user may build a guide of their own documents", "Build the study guide for my-documents" in r, r)
+check("no server paths in multi-user replies", "/" + "study" not in r and "tutor.py" not in r, r)
+run_a = tenancy.RESEARCH_DIR / "users" / A.key / "20261219-000000-aaaaaa"
+run_a.mkdir(parents=True)
+(run_a / "state.json").write_text("{}")
+check("research runs listed per user", "aaaaaa" in ask(A, "/research list") and "aaaaaa" not in ask(B, "/research list"))
+server._long_jobs.acquire()
+r = ask(B, "/research what does the handbook say")
+server._long_jobs.release()
+check("only one long job at a time", "another study guide or research run" in r, r)
 
 # ---------- HTTP ----------
 print("HTTP")

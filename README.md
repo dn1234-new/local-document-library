@@ -128,7 +128,9 @@ Both servers listen only on this computer (127.0.0.1). Web pages open in your br
 - Files attached in Open WebUI's chat window go to the sender's own documents (with page numbers): start.sh installs a small Open WebUI filter (`scripts/openwebui_upload_filter.py`) that hands them to this server. Limits: `RAG_UPLOAD_MAX_MB` per file (50), `RAG_USER_MAX_MB` per person (500).
 - Several questions are answered at once (`RAG_CONCURRENT`, default Ollama's parallel slots); more wait in a queue where people take turns, at most 3 waiting each (`RAG_QUEUE_PER_USER`). `tests/check_load.py` measures it on the real models.
 
-Not yet in this mode: study guides, research and web import (they write to folders everyone shares). The design and the next phases: the multi-user design review.
+- `/study-guide my-documents` builds a guide of your own documents; a common collection has one shared guide, built once by an admin (`/study-guide <collection>`) and read by everyone. `/research` keeps each person's runs apart. At most one guide build or research run goes at a time (`RAG_LONG_JOBS`), and none starts while questions are waiting.
+
+Not yet in this mode: `/web-import` (use `/library add`) and skill management. The design and the next phases: the multi-user design review.
 
 ## Status
 

@@ -40,6 +40,7 @@ import argparse
 import json
 import re
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -112,7 +113,7 @@ def new_state(question: str, depth: str, scope: str) -> dict:
 def state_path(run_id: str) -> Path:
     if not re.fullmatch(r"[\w-]+", run_id or ""):
         raise ValueError(f"not a research run id: {run_id!r}")
-    return RUN_DIR / run_id / "state.json"
+    return run_dir() / run_id / "state.json"
 
 
 def save(state: dict) -> None:
@@ -130,8 +131,15 @@ def load(run_id: str) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def runs() -> list[str]:
-    return sorted((p.parent.name for p in RUN_DIR.glob("*/state.json")), reverse=True)
+_where = threading.local()   # multi-user mode: this thread's runs live in the asking user's folder
+
+
+def run_dir() -> Path:
+    return getattr(_where, "dir", None) or RUN_DIR
+
+
+def runs(folder: Path | None = None) -> list[str]:
+    return sorted((p.parent.name for p in (folder or run_dir()).glob("*/state.json")), reverse=True)
 
 
 # ---------- helpers ----------
@@ -430,10 +438,19 @@ def _map_parts(fn, parts: list) -> list:
 
 
 def run(lib, question: str, depth: str | None = None, collection: str | None = None,
-        folder_for=None, progress=None, run_id: str | None = None) -> dict:
+        folder_for=None, progress=None, run_id: str | None = None, folder: Path | None = None) -> dict:
     """Research a question over a library.Library. Returns the state, with "report" (Markdown),
     "path" (the report file) and "reload" (True when web pages were added to a collection).
-    folder_for(name) -> the collection's folder, used only to add web pages for gaps."""
+    folder_for(name) -> the collection's folder, used only to add web pages for gaps.
+    folder: where runs are kept (default RUN_DIR; multi-user mode gives each user their own)."""
+    _where.dir = folder
+    try:
+        return _run(lib, question, depth, collection, folder_for, progress, run_id)
+    finally:
+        _where.dir = None
+
+
+def _run(lib, question, depth, collection, folder_for, progress, run_id) -> dict:
     say = progress or (lambda s: None)
     if run_id:
         state = load(run_id)

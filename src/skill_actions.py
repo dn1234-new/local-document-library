@@ -52,27 +52,47 @@ def study_guide(request: str, ctx: Context) -> Reply:
     name = request.strip() or ctx.collection or ""
     if not name:
         return Reply(f"Name a project: /study-guide <project>. Projects: {_names()}")
-    folder = _folder(name)
+    folder = (ctx.read_folder or _folder)(name)
     if folder is None:
-        return Reply(f"No project named {name!r}. Projects: {_names()}")
+        return Reply(f"No project named {name!r}. Projects: {_names()}" if ctx.read_folder is None else
+                     f"No collection named {name!r}: use my-documents or a common collection's name.")
     import study
-    guide = study.STUDY_DIR / folder.name / "guide.json"
-    if guide.exists():
+    out = ctx.study_dir(folder) if ctx.study_dir else study.STUDY_DIR / folder.name
+    shown = name if ctx.read_folder else folder.name
+
+    def where() -> str:
+        if not ctx.paths:
+            return ""
+        return f"\n\nRead it: {out / 'guide.html'}\nLearn with quizzes: python src/tutor.py {folder.name}"
+
+    if (out / "guide.json").exists():
         import tutor
-        t = tutor.Tutor(folder)
-        return Reply(t.path() + f"\n\nRead it: {study.STUDY_DIR / folder.name / 'guide.html'}\n"
-                     f"Learn with quizzes: python src/tutor.py {folder.name}")
+        return Reply(tutor.Tutor(folder, study_dir=out).path() + where())
+    why = ctx.may_build(folder) if ctx.may_build else None
+    if why:
+        return Reply(f"Not built: {why}")
 
     def build() -> Reply:
-        g = study.build(folder)
+        import contextlib
+        import tracer
+        source = tracer.SOURCE
+        try:
+            with (ctx.long_job() if ctx.long_job else contextlib.nullcontext()):
+                g = study.build(folder, out_dir=out)
+        except RuntimeError as err:
+            return Reply(f"Not built now: {err}")
+        finally:
+            tracer.SOURCE = source   # study.build marks traces as "study"; the server's stay "chat"
         st = g.get("stats", {})
-        return Reply(f"Study guide built for {folder.name}: {len(g.get('topics', []))} topics. "
-                     f"({st.get('minutes', '?')} minutes)\nRead it: {study.STUDY_DIR / folder.name / 'guide.html'}\n"
-                     f"Learn with quizzes: python src/tutor.py {folder.name}")
+        text = f"Study guide built for {shown}: {len(g.get('topics', []))} topics. ({st.get('minutes', '?')} minutes)"
+        if not ctx.paths:
+            import tutor
+            text += "\n\n" + tutor.Tutor(folder, study_dir=out).path()
+        return Reply(text + where())
 
-    return Reply(f"{folder.name} has no study guide yet. Building one uses the chat model and can take "
+    return Reply(f"{shown} has no study guide yet. Building one uses the chat model and can take "
                  "many minutes for a long document.",
-                 confirm=(f"Build the study guide for {folder.name} now?", build))
+                 confirm=(f"Build the study guide for {shown} now?", build))
 
 
 # ---------- /library (and /web-import, the same) ----------
@@ -162,23 +182,31 @@ def research(request: str, ctx: Context) -> Reply:
     if not text or text.lower() in ("help", "?"):
         return Reply(RESEARCH_HELP)
     if text.lower() == "list":
-        return Reply("\n".join(rs.runs()[:20]) or "No research runs yet.")
+        return Reply("\n".join(rs.runs(ctx.research_dir)[:20]) or "No research runs yet.")
+    import contextlib
     req = rs.parse_request(text)
     lib = ctx.get_library()
+    # Multi-user mode: web pages found for gaps go to the user's own documents, runs to their own folder.
+    folder_for = (lambda name: ctx.folder_for("my-documents")) if ctx.folder_for else _folder
     try:
-        if "resume" in req:
-            state = rs.run(lib, "", run_id=req["resume"], folder_for=_folder, progress=ctx.progress)
-        else:
-            if not req["question"]:
-                return Reply(RESEARCH_HELP)
-            names = getattr(lib, "indexes", {})
-            collection = req["collection"] or (ctx.collection if ctx.collection in names else None)
-            question = req["question"]
-            state = rs.run(lib, question, depth=req["depth"], collection=collection, folder_for=_folder,
-                           progress=ctx.progress)
+        with (ctx.long_job() if ctx.long_job else contextlib.nullcontext()):
+            if "resume" in req:
+                state = rs.run(lib, "", run_id=req["resume"], folder_for=folder_for, progress=ctx.progress,
+                               folder=ctx.research_dir)
+            else:
+                if not req["question"]:
+                    return Reply(RESEARCH_HELP)
+                names = getattr(lib, "indexes", {})
+                collection = req["collection"] or (ctx.collection if ctx.collection in names else None)
+                question = req["question"]
+                state = rs.run(lib, question, depth=req["depth"], collection=collection, folder_for=folder_for,
+                               progress=ctx.progress, folder=ctx.research_dir)
     except (FileNotFoundError, ValueError) as err:
         return Reply(f"Research could not start: {err}")
-    return Reply(state["report"] + f"\n\nReport file: {state['path']}", reload=state["reload"])
+    except RuntimeError as err:
+        return Reply(f"Research not started: {err}")
+    where = f"\n\nReport file: {state['path']}" if ctx.paths else f"\n\nRun id: {state['run_id']}"
+    return Reply(state["report"] + where, reload=state["reload"])
 
 
 ACTIONS = {"research": research, "ask_documents": ask_documents, "study_guide": study_guide, "library": library, "web_import": library}

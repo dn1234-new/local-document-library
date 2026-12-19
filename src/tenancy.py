@@ -46,7 +46,9 @@ PRIVATE_NAMES = {PRIVATE, "private", "mine", "my", "me"}
 COMMON_NAMES = {"common", "shared", "public"}
 # Skills a user may run in multi-user mode. The others (study guide, research, web import, skill
 # management) write to folders shared by everyone and come in a later phase.
-ALLOWED_COMMANDS = {"library", "ask-documents", "help", "commands"}
+ALLOWED_COMMANDS = {"library", "ask-documents", "help", "commands", "study-guide", "research"}
+STUDY_DIR = ROOT / "study"
+RESEARCH_DIR = ROOT / "research"
 
 
 @dataclass(frozen=True)
@@ -221,6 +223,34 @@ def folder_for(user: User, name: str, root: Path | None = None) -> Path | None:
             (common / "general").mkdir(parents=True, exist_ok=True)
             return common / "general"
         return common / name
+    return None
+
+
+def read_folder(user: User, name: str, root: Path | None = None) -> Path | None:
+    """The folder of a collection this user may READ (study guides): their own, or a common one."""
+    n = name.strip().lower()
+    if n in PRIVATE_NAMES:
+        return user_dir(user, root, create=True)
+    common = common_dir(root)
+    if _SAFE.match(name) and not name.startswith(".") and (common / name).is_dir():
+        return common / name
+    return None
+
+
+def study_dir(user: User, folder: Path, root: Path | None = None) -> Path:
+    """Where a study guide of this folder is kept: one shared guide per common collection (built once,
+    read by everyone), and each user's own guide of their own documents."""
+    common = common_dir(root)
+    if folder.parent == common:
+        return STUDY_DIR / "common" / folder.name
+    return STUDY_DIR / "users" / user.key
+
+
+def may_build(user: User, folder: Path, root: Path | None = None) -> str | None:
+    """Why this user may not build a study guide of this folder, or None."""
+    if folder.parent == common_dir(root) and not user.is_admin:
+        return ("there is no study guide for this common collection yet, and only an admin can build one "
+                "(it is built once and shared with everyone). /study-guide my-documents builds one of your own.")
     return None
 
 

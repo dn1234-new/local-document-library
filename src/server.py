@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,7 +104,7 @@ def concurrent_slots() -> int:
 CONFIRM_MINUTES = 15
 CONFIRM_TAG = re.compile(r"confirmation code ([0-9a-f]{6})")
 YES_WORDS = {"yes", "y", "ok", "okay", "go ahead", "yes please", "sure"}
-_pending: dict[str, tuple[float, object]] = {}
+_pending: dict[str, tuple[float, object]] = {}   # code -> (time, action); multi-user: (time, action, user key)
 
 
 # The watcher (a background thread, started with the server when AUTO_RELOAD is on) looks at the
@@ -191,6 +191,23 @@ def _indexing_note() -> str:
         done, _status["announce"] = _status["announce"], None
         return f"_Index updated: {', '.join(done)}. This answer includes it._\n\n"
     return ""
+
+
+_long_jobs = threading.BoundedSemaphore(int(os.environ.get("RAG_LONG_JOBS", "1")))
+
+
+@contextmanager
+def long_job():
+    """Study guide builds and research runs take minutes of model time. At most RAG_LONG_JOBS run at
+    once, and none starts while questions are waiting: questions come first (load shedding)."""
+    if _queue is not None and _queue.waiting() > 0:
+        raise RuntimeError("the server is busy answering questions; please try again in a few minutes")
+    if not _long_jobs.acquire(blocking=False):
+        raise RuntimeError("another study guide or research run is going; please try again in a few minutes")
+    try:
+        yield
+    finally:
+        _long_jobs.release()
 
 
 def current_user():
@@ -395,11 +412,12 @@ def _skill_reply(reply) -> str:
     if not reply.confirm:
         return reply.text
     now = time.time()
-    for code in [c for c, (t, _) in _pending.items() if now - t > CONFIRM_MINUTES * 60]:
+    for code in [c for c, v in _pending.items() if now - v[0] > CONFIRM_MINUTES * 60]:
         del _pending[code]
     code = secrets.token_hex(3)
     question, action = reply.confirm
-    _pending[code] = (now, action)
+    user = current_user()
+    _pending[code] = (now, action, user.key if user else None)
     return (f"{reply.text}\n\n**{question}** Reply **yes** to go ahead, or anything else to cancel. "
             f"_(confirmation code {code})_")
 
@@ -418,7 +436,12 @@ def skill_turn(messages: list[dict], collection: str | None) -> str | None:
         user = current_user()
         ctx = skills.Context(get_library=get_library, collection=tenancy.PRIVATE,
                              folder_for=lambda name: tenancy.folder_for(user, name),
-                             check_item=lambda item: tenancy.check_item(user, item))
+                             check_item=lambda item: tenancy.check_item(user, item),
+                             read_folder=lambda name: tenancy.read_folder(user, name),
+                             study_dir=lambda folder: tenancy.study_dir(user, folder),
+                             may_build=lambda folder: tenancy.may_build(user, folder),
+                             research_dir=tenancy.RESEARCH_DIR / "users" / user.key,
+                             long_job=long_job, paths=False)
         name = last.split()[0][1:].lower() if skills.is_command(last) else None
         if name is not None and name not in tenancy.ALLOWED_COMMANDS:
             return (f"/{name} is not available when several people share this library yet. "
@@ -429,7 +452,12 @@ def skill_turn(messages: list[dict], collection: str | None) -> str | None:
     m = CONFIRM_TAG.search(prev[-200:])
     if not m:
         return None
-    waiting = _pending.pop(m.group(1), None)
+    waiting = _pending.get(m.group(1))
+    user = current_user()
+    if waiting is not None and waiting[2] != (user.key if user else None):
+        waiting = None   # someone else's confirmation: not theirs to run
+    else:
+        _pending.pop(m.group(1), None)
     word = last.lower().strip(" .!")
     if word not in YES_WORDS:   # "no" cancels; anything else is a new message and cancels too
         return "Cancelled. Nothing was changed." if word in ("no", "n", "cancel", "stop") else None
