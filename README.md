@@ -82,7 +82,7 @@ Each collection can have a `collection.json` with a description, a one-line "abo
 Offline tests need no Ollama:
 
 ```bash
-for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck test_models test_workers test_research test_multiuser; do python tests/$t.py; done
+for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck test_models test_workers test_research test_multiuser test_scaleout; do python tests/$t.py; done
 ```
 
 `tests/test_generation.py` measures accuracy against the real models. Public test documents and question sets are in [`tests/public/`](tests/public/SOURCES.md): an IRS publication (included) and an OpenStax textbook chapter (a script makes it from the book). For your own documents, write your own question files; they stay local (`.gitignore`).
@@ -123,6 +123,8 @@ Both servers listen only on this computer (127.0.0.1). Web pages open in your br
 - Each person's documents have their own index, so one person's search cannot reach another's. `tests/test_multiuser.py` tries every route to check it.
 - `RAG_USER_RATE` limits questions per person per minute (default 20). An answer to a question that only touched the common library is kept for a day (`RAG_ANSWER_CACHE_SECONDS`, 0 = off), so the same question from someone else costs no model time.
 - `RAG_VALKEY_URL=valkey://localhost:6379/0` (with `pip install valkey`) keeps those counters and answers in Valkey, shared by several server instances. Without it they live in the server's memory.
+- Open WebUI signs who is asking (a token made with a secret that start.sh keeps in `.install/user_jwt_secret`), and the server accepts only signed users, so even the API key alone cannot pose as someone else. An Open WebUI admin is an admin here too.
+- `RAG_INSTANCES=2` (with `RAG_VALKEY_URL`, and `brew install valkey nginx`) runs two document servers behind a local nginx, which sends each question to the less busy one, plus an indexing worker (`src/indexer.py`) that reads uploads in the background. Only one process writes an index at a time (`src/locks.py`); the others wait and then read it.
 - `deploy/nginx.conf.example` shows a reverse proxy in front of Open WebUI with HTTPS and rate limits, for when other machines need to reach it.
 
 - Files attached in Open WebUI's chat window go to the sender's own documents (with page numbers): start.sh installs a small Open WebUI filter (`scripts/openwebui_upload_filter.py`) that hands them to this server. Limits: `RAG_UPLOAD_MAX_MB` per file (50), `RAG_USER_MAX_MB` per person (500).

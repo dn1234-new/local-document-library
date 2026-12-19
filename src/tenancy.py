@@ -39,6 +39,11 @@ MULTIUSER = os.environ.get("RAG_MULTIUSER", "0") == "1"
 LIBRARY_DIR = Path(os.environ.get("RAG_LIBRARY_DIR") or ROOT / "library")
 ADMINS = {e.strip().lower() for e in os.environ.get("RAG_ADMINS", "").split(",") if e.strip()}
 MAX_OPEN_USERS = int(os.environ.get("RAG_MAX_OPEN_USERS", "20"))
+# Signed identity (phase 2d): with RAG_USER_JWT_SECRET set (start.sh shares it with Open WebUI as
+# FORWARD_USER_INFO_HEADER_JWT_SECRET), the user comes only from a token Open WebUI signs (HS256) and
+# plain user headers are refused, so even a leaked API key cannot be used to pose as another user.
+JWT_SECRET = os.environ.get("RAG_USER_JWT_SECRET", "")
+USER_JWT_HEADER = "x-openwebui-user-jwt"
 USER_ID_HEADER = "x-openwebui-user-id"
 USER_EMAIL_HEADER = "x-openwebui-user-email"
 PRIVATE = "my-documents"                       # the name of a user's own collection
@@ -55,6 +60,7 @@ RESEARCH_DIR = ROOT / "research"
 class User:
     id: str
     email: str = ""
+    role: str = ""   # "admin" in a signed Open WebUI token makes the user an admin here too
 
     @property
     def key(self) -> str:
@@ -63,11 +69,43 @@ class User:
 
     @property
     def is_admin(self) -> bool:
-        return bool(self.email) and self.email.lower() in ADMINS
+        return self.role == "admin" or (bool(self.email) and self.email.lower() in ADMINS)
+
+
+def _b64url(part: str) -> bytes:
+    import base64
+    return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+
+def verify_jwt(token: str, secret: str, now: float | None = None) -> dict | None:
+    """The claims of an HS256 token signed with secret and not expired, else None. Standard library
+    only (the format: base64url(header).base64url(claims).base64url(HMAC-SHA256 of the first two))."""
+    import hmac
+    import json
+    import time
+    try:
+        head, body, sig = token.split(".")
+        if json.loads(_b64url(head)).get("alg") != "HS256":
+            return None
+        want = hmac.new(secret.encode(), f"{head}.{body}".encode(), "sha256").digest()
+        if not hmac.compare_digest(want, _b64url(sig)):
+            return None
+        claims = json.loads(_b64url(body))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not isinstance(claims, dict) or float(claims.get("exp", 0)) < (now or time.time()):
+        return None
+    return claims
 
 
 def user_from_headers(headers: dict[str, str]) -> User | None:
-    """The user named by Open WebUI's headers (lower-case names), or None."""
+    """The user named by Open WebUI's headers (lower-case names), or None. With JWT_SECRET set, only
+    a valid signed token counts."""
+    if JWT_SECRET:
+        claims = verify_jwt(headers.get(USER_JWT_HEADER) or "", JWT_SECRET)
+        if not claims or not str(claims.get("sub") or "").strip():
+            return None
+        return User(str(claims["sub"])[:200], str(claims.get("email") or "")[:320], str(claims.get("role") or ""))
     uid = (headers.get(USER_ID_HEADER) or "").strip()
     if not uid or len(uid) > 200:
         return None
@@ -99,9 +137,8 @@ class Libraries:
     file names, sizes and times, and re-reads only what changed)."""
 
     def __init__(self, root: Path | None = None, open_collection=None):
-        import rag
         self.root = Path(root or LIBRARY_DIR)
-        self._open = open_collection or rag.open_collection
+        self._open = open_collection or open_locked
         self._lock = threading.RLock()
         self._common_key = None
         self._common: dict = {}            # {collection name: rag.Index}, shared by all users
@@ -201,6 +238,43 @@ def folder_of_email(email: str, root: Path | None = None) -> Path | None:
         if owner.read_text(encoding="utf-8").strip().lower() == email.strip().lower():
             return owner.parent
     return None
+
+
+def open_locked(folder: str, store_name: str | None = None):
+    """rag.open_collection, with one writer per store across processes (src/locks.py)."""
+    import locks
+    import rag
+    with locks.index_lock(store_name or Path(folder).name):
+        return rag.open_collection(folder, store_name=store_name)
+
+
+# ---------- indexing in the background (phase 2d) ----------
+
+INDEX_QUEUE = "ldl:index-jobs"
+
+
+def index_now(folder: Path) -> None:
+    """Read new or changed files of this folder into its store, so the next question finds them ready."""
+    from library import store_name
+    open_locked(str(folder), store_name=store_name(folder))
+
+
+def request_index(folder: Path) -> str:
+    """Index a folder soon, without making the caller wait: a job for the indexing worker
+    (src/indexer.py) when Valkey is in use, else a thread in this process. Returns which."""
+    import cache
+    if cache.kind() == "valkey":
+        cache.client().rpush(INDEX_QUEUE, str(Path(folder).resolve()))
+        return "queued"
+    threading.Thread(target=_index_quietly, args=(Path(folder),), daemon=True, name="index").start()
+    return "thread"
+
+
+def _index_quietly(folder: Path) -> None:
+    try:
+        index_now(folder)
+    except Exception as err:
+        print(f"[users] indexing {folder.name} failed: {type(err).__name__}: {err}", file=sys.stderr, flush=True)
 
 
 # ---------- which folder a /library command may change ----------

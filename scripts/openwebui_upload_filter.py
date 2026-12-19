@@ -1,7 +1,7 @@
 """
 title: Local Document Library uploads
 description: Files attached in the chat go to the sender's own documents in the Local Document Library (multi-user mode).
-version: 1
+version: 2
 """
 # This file is an Open WebUI "filter function". scripts/webui_functions.py installs it into Open WebUI
 # (Admin Panel > Functions) when scripts/start.sh runs with RAG_MULTIUSER=1; it runs inside Open WebUI,
@@ -30,12 +30,26 @@ def _server() -> tuple[str, str]:
     return url, key
 
 
+def _who(user: dict) -> dict:
+    """The sender, the way Open WebUI sends it with questions: a signed token when
+    FORWARD_USER_INFO_HEADER_JWT_SECRET is set (start.sh sets it), else plain headers."""
+    secret = (os.environ.get("FORWARD_USER_INFO_HEADER_JWT_SECRET") or "").strip()
+    if secret:
+        import time
+        import jwt   # PyJWT, installed with Open WebUI
+        now = int(time.time())
+        token = jwt.encode({"sub": str(user.get("id", "")), "email": str(user.get("email", "")),
+                            "name": str(user.get("name", "")), "role": str(user.get("role", "")),
+                            "iss": "open-webui", "iat": now, "exp": now + 300}, secret, algorithm="HS256")
+        return {"X-OpenWebUI-User-Jwt": token}
+    return {"X-OpenWebUI-User-Id": user.get("id", ""), "X-OpenWebUI-User-Email": user.get("email", "")}
+
+
 def _send(user: dict, filename: str, data: bytes) -> str:
     url, key = _server()
     body = json.dumps({"filename": filename, "content": base64.b64encode(data).decode()}).encode()
     req = urllib.request.Request(url + "/library/upload", data=body, method="POST", headers={
-        "Content-Type": "application/json", "Authorization": f"Bearer {key}",
-        "X-OpenWebUI-User-Id": user.get("id", ""), "X-OpenWebUI-User-Email": user.get("email", "")})
+        "Content-Type": "application/json", "Authorization": f"Bearer {key}", **_who(user)})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             return f"added {json.loads(r.read())['saved']}"

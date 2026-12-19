@@ -669,7 +669,8 @@ async def upload(request: Request):
     except Exception:
         return JSONResponse({"error": {"message": "body must be JSON with filename and base64 content"}},
                             status_code=400)
-    print(f"[server] upload: {name} for user {user.key}", file=sys.stderr, flush=True)
+    how = tenancy.request_index(tenancy.user_dir(user))   # read it now, not at the next question
+    print(f"[server] upload: {name} for user {user.key} (indexing: {how})", file=sys.stderr, flush=True)
     return JSONResponse({"saved": name})
 
 

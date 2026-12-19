@@ -131,11 +131,11 @@ def load(run_id: str) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-_where = threading.local()   # multi-user mode: this thread's runs live in the asking user's folder
+_run_place = threading.local()   # multi-user mode: this thread's runs live in the asking user's folder
 
 
 def run_dir() -> Path:
-    return getattr(_where, "dir", None) or RUN_DIR
+    return getattr(_run_place, "dir", None) or RUN_DIR
 
 
 def runs(folder: Path | None = None) -> list[str]:
@@ -443,11 +443,11 @@ def run(lib, question: str, depth: str | None = None, collection: str | None = N
     "path" (the report file) and "reload" (True when web pages were added to a collection).
     folder_for(name) -> the collection's folder, used only to add web pages for gaps.
     folder: where runs are kept (default RUN_DIR; multi-user mode gives each user their own)."""
-    _where.dir = folder
+    _run_place.dir = folder
     try:
         return _run(lib, question, depth, collection, folder_for, progress, run_id)
     finally:
-        _where.dir = None
+        _run_place.dir = None
 
 
 def _run(lib, question, depth, collection, folder_for, progress, run_id) -> dict:
