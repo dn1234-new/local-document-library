@@ -93,6 +93,9 @@ def compact(result: dict) -> dict:
     status = result["status"]
     out: dict = {"status": "not_found" if status == "unsure" else status, "notice": NOTICE}
     ev = result.get("evidence") or []
+    if result.get("answer_mode") == "outline":   # a whole-document question (src/outline.py)
+        out["answer"] = result["answer"]
+        return out
     if status == "answered" and result.get("answer_mode") == "write":
         out["answer"] = result["answer"]
         out["answer_note"] = "Written by the local model from the evidence below; each sentence was checked against it."

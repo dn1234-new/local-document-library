@@ -25,7 +25,6 @@ Rules (same as the MCP server):
     and the result is labelled "not verified".
 Built on Starlette (installed together with the mcp package), so nothing new to install.
 """
-import asyncio
 import json
 import os
 import re
@@ -35,7 +34,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,8 +54,14 @@ import tracer  # noqa: E402
 tracer.SOURCE = "chat"   # who asked, in logs/traces.jsonl
 from config import AUTO_RELOAD  # noqa: E402
 from library import documents_key, open_library  # noqa: E402
+import cache  # noqa: E402
+import fairqueue  # noqa: E402
+import tenancy  # noqa: E402
 
-DATA_DIR = Path(os.environ.get("RAG_DATA_DIR") or (ROOT / "collections" if (ROOT / "collections").is_dir()
+# Multi-user mode (src/tenancy.py, RAG_MULTIUSER=1): documents come from RAG_LIBRARY_DIR (common/ and
+# users/<key>/) and every call must name its user; DATA_DIR is then the common folder.
+MULTIUSER = tenancy.MULTIUSER
+DATA_DIR = tenancy.common_dir() if MULTIUSER else Path(os.environ.get("RAG_DATA_DIR") or (ROOT / "collections" if (ROOT / "collections").is_dir()
                                                     else ROOT / "data")).resolve()
 HOST, PORT = "127.0.0.1", int(os.environ.get("RAG_PORT", "8000"))
 API_KEY = os.environ.get("RAG_API_KEY", "")
@@ -77,15 +82,29 @@ WEB_WORDS = {"search online", "search the web", "search web", "yes search online
 
 _library = None
 _library_key = None   # documents_key() when _library was opened
+_libraries = None     # multi-user mode: tenancy.Libraries
+_who = threading.local()   # multi-user mode: the user of the question this thread is answering
 _reload_lock = threading.Lock()
-_thread_lock = None  # created in lifespan (needs a running loop)
+_queue = None   # fairqueue.FairQueue, created in lifespan
+# Questions answered at once. Single-user: 1 (as before). Multi-user: Ollama's parallel slots.
+QUEUE_PER_USER = int(os.environ.get("RAG_QUEUE_PER_USER", "3"))
+
+
+def concurrent_slots() -> int:
+    setting = os.environ.get("RAG_CONCURRENT", "").strip()
+    if setting.isdigit() and int(setting) > 0:
+        return int(setting)
+    if not MULTIUSER:
+        return 1
+    import workers
+    return workers.model_slots()
 
 # Skills (/skills, /<skill>, src/skills.py). A step that writes files or goes online waits for a
 # "yes"; the waiting step is kept here (in memory, for CONFIRM_MINUTES) under a code shown in the reply.
 CONFIRM_MINUTES = 15
 CONFIRM_TAG = re.compile(r"confirmation code ([0-9a-f]{6})")
 YES_WORDS = {"yes", "y", "ok", "okay", "go ahead", "yes please", "sure"}
-_pending: dict[str, tuple[float, object]] = {}
+_pending: dict[str, tuple[float, object]] = {}   # code -> (time, action); multi-user: (time, action, user key)
 
 
 # The watcher (a background thread, started with the server when AUTO_RELOAD is on) looks at the
@@ -174,7 +193,41 @@ def _indexing_note() -> str:
     return ""
 
 
+_long_jobs = threading.BoundedSemaphore(int(os.environ.get("RAG_LONG_JOBS", "1")))
+
+
+@contextmanager
+def long_job():
+    """Study guide builds and research runs take minutes of model time. At most RAG_LONG_JOBS run at
+    once, and none starts while questions are waiting: questions come first (load shedding)."""
+    if _queue is not None and _queue.waiting() > 0:
+        raise RuntimeError("the server is busy answering questions; please try again in a few minutes")
+    if not _long_jobs.acquire(blocking=False):
+        raise RuntimeError("another study guide or research run is going; please try again in a few minutes")
+    try:
+        yield
+    finally:
+        _long_jobs.release()
+
+
+def current_user():
+    return getattr(_who, "user", None)
+
+
 def get_library():
+    """The open library; in multi-user mode, the library of the user being answered."""
+    if MULTIUSER:
+        global _libraries
+        user = current_user()
+        if user is None:
+            raise PermissionError("no user for this question")
+        if _libraries is None:
+            _libraries = tenancy.Libraries()
+        return _libraries.for_user(user)
+    return _single_library()
+
+
+def _single_library():
     """The open library. Without the watcher (AUTO_RELOAD on but the server started another way,
     as in tests), a document added, changed or removed since it was opened makes it open again
     first: only those files are read and embedded again."""
@@ -192,7 +245,13 @@ def get_library():
 
 
 def model_ids() -> list[str]:
-    names = get_library().names
+    if MULTIUSER:   # the list can be asked for without a user; only the common names are shown
+        global _libraries
+        if _libraries is None:
+            _libraries = tenancy.Libraries()
+        names = _libraries.common_names()
+    else:
+        names = get_library().names
     return [MODEL_ID] + ([f"{MODEL_ID}/{n}" for n in names] if len(names) > 1 else [])
 
 
@@ -204,11 +263,16 @@ def collection_of(model: str) -> str | None:
 
 # ---------- reading the chat ----------
 
+ATTACHED_FILES = re.compile(r"^\s*<attached_files>.*?</attached_files>\s*", re.S)
+
+
 def text_of(message: dict) -> str:
+    """A message's text. Open WebUI puts a list of the attached files (<attached_files>...) in front
+    of the user's words; that list is not part of the question."""
     c = message.get("content", "")
     if isinstance(c, list):  # OpenAI "parts" format
-        return " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
-    return str(c or "")
+        c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+    return ATTACHED_FILES.sub("", str(c or ""), count=1)
 
 
 def is_background_task(text: str) -> str | None:
@@ -285,6 +349,8 @@ def format_result(result: dict) -> str:
 
 
 def _format_result(result: dict) -> str:
+    if result.get("answer_mode") == "outline":   # a whole-document question (src/outline.py)
+        return result["answer"]
     ev = result.get("evidence") or []
     status = result["status"]
     if status == "answered" and result.get("answer_mode") == "write":
@@ -353,11 +419,12 @@ def _skill_reply(reply) -> str:
     if not reply.confirm:
         return reply.text
     now = time.time()
-    for code in [c for c, (t, _) in _pending.items() if now - t > CONFIRM_MINUTES * 60]:
+    for code in [c for c, v in _pending.items() if now - v[0] > CONFIRM_MINUTES * 60]:
         del _pending[code]
     code = secrets.token_hex(3)
     question, action = reply.confirm
-    _pending[code] = (now, action)
+    user = current_user()
+    _pending[code] = (now, action, user.key if user else None)
     return (f"{reply.text}\n\n**{question}** Reply **yes** to go ahead, or anything else to cancel. "
             f"_(confirmation code {code})_")
 
@@ -372,13 +439,32 @@ def skill_turn(messages: list[dict], collection: str | None) -> str | None:
     if last.startswith("!"):   # in case the chat window keeps "/" for its own commands
         last = "/" + last[1:]
     ctx = skills.Context(get_library=get_library, collection=collection)
+    if MULTIUSER:
+        user = current_user()
+        ctx = skills.Context(get_library=get_library, collection=tenancy.PRIVATE,
+                             folder_for=lambda name: tenancy.folder_for(user, name),
+                             check_item=lambda item: tenancy.check_item(user, item),
+                             read_folder=lambda name: tenancy.read_folder(user, name),
+                             study_dir=lambda folder: tenancy.study_dir(user, folder),
+                             may_build=lambda folder: tenancy.may_build(user, folder),
+                             research_dir=tenancy.RESEARCH_DIR / "users" / user.key,
+                             long_job=long_job, paths=False)
+        name = last.split()[0][1:].lower() if skills.is_command(last) else None
+        if name is not None and name not in tenancy.ALLOWED_COMMANDS:
+            return (f"/{name} is not available when several people share this library yet. "
+                    f"Available: /library (your own documents: /library add <web address>), /ask-documents.")
     if skills.is_command(last):
         return _skill_reply(skills.handle(last, ctx))
     prev = text_of(msgs[-2]) if len(msgs) >= 2 and msgs[-2]["role"] == "assistant" else ""
     m = CONFIRM_TAG.search(prev[-200:])
     if not m:
         return None
-    waiting = _pending.pop(m.group(1), None)
+    waiting = _pending.get(m.group(1))
+    user = current_user()
+    if waiting is not None and waiting[2] != (user.key if user else None):
+        waiting = None   # someone else's confirmation: not theirs to run
+    else:
+        _pending.pop(m.group(1), None)
     word = last.lower().strip(" .!")
     if word not in YES_WORDS:   # "no" cancels; anything else is a new message and cancels too
         return "Cancelled. Nothing was changed." if word in ("no", "n", "cancel", "stop") else None
@@ -441,12 +527,37 @@ def library_reply(kind: str) -> str:
     return "\n".join(lines).strip() + f"\n\n_{total} searchable file(s). Folder: {DATA_DIR.name}/_"
 
 
-def respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
+def respond(messages: list[dict], collection: str | None = None, user=None) -> tuple[str, dict]:
     """The whole reply text for these messages, plus {tokens, status} for the log. Blocking.
     Document and model text can carry Markdown images, links or HTML (a planted image makes the
-    chat window fetch an outside address), so the reply goes out with them as plain characters."""
-    text, info = _respond(messages, collection)
+    chat window fetch an outside address), so the reply goes out with them as plain characters.
+    user: the tenancy.User asking (multi-user mode only)."""
+    _who.user = user
+    try:
+        if user is not None:
+            tracer.preset(user=user.key)   # traces name the user by key, never by id or email
+        last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
+        task = is_background_task(last)
+        busy = None if task or user is None else tenancy.indexing_status(tenancy.user_dir(user))
+        if busy:   # the user's new file is not searchable yet: say so now instead of a long silent wait
+            return rag.inert_markdown(still_reading(busy)), {"status": "indexing", "tokens": 0}
+        note = "" if task else upload_note(user)   # not into a chat-title request
+        text, info = _respond(messages, collection)
+        text = note + text
+    finally:
+        _who.user = None
+        tracer.discard_preset()
     return rag.inert_markdown(text), info
+
+
+def still_reading(st: dict) -> str:
+    """The reply while a user's new files are being read (tenancy.indexing_status)."""
+    names = ", ".join(st.get("files") or []) or "your new document"
+    mins = int((time.time() - (st.get("since") or time.time())) // 60)
+    since = "just now" if mins < 1 else f"{mins} min ago"
+    step = f" Now {st['step']}." if st.get("step") else ""
+    return (f"_Still reading **{names}** (started {since}).{step} A large or scanned book can take "
+            f"10 minutes or more. Please wait, then ask your question again: the answer will include it._")
 
 
 def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, dict]:
@@ -478,13 +589,142 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
             shown += f"_{SEARCHING_FOR}{question}_\n\n"
         tracer.preset(typed_question=action["question"], condensed=question != action["question"],
                       condense_ms=round((time.perf_counter() - t) * 1000, 1), condense_tokens=condense_tokens)
-    result = get_library().answer(question, extra_context=action["detail"] or None, collection=collection)
+    lib = get_library()
+    if not lib.indexes:
+        return ("There are no documents to search yet. Add a web page to your own documents with "
+                "/library add <web address>, or ask an admin to add documents to the common library."), \
+            {"status": "empty_library", "tokens": 0}
+    key = _answer_key(question, collection) if not action["detail"] else None
+    hit = cache.get_answer(key) if key else None
+    if hit:
+        tracer.discard_preset()   # no trace for a cached answer
+        return shown + hit["text"], {"status": "answered", "tokens": condense_tokens, "cached": True,
+                                     "condense_tokens": condense_tokens, "collection": hit.get("collection")}
+    result = lib.answer(question, extra_context=action["detail"] or None, collection=collection)
+    if key and result.get("status") == "answered":
+        cache.put_answer(key, {"text": format_result(result), "collection": result.get("collection")})
     tokens = result.get("tokens") or {}
     return shown + format_result(result), {
         "status": result["status"], "tokens": (tokens.get("total") or 0) + condense_tokens,
         "input": tokens.get("input") or 0, "output": tokens.get("output") or 0,
         "condensed": bool(shown), "condense_tokens": condense_tokens, "collection": result.get("collection"),
         "trace_id": result.get("trace_id")}
+
+
+def _answer_key(question: str, collection: str | None) -> str | None:
+    """The answer-cache key for this question (multi-user mode only; see src/cache.py)."""
+    if not MULTIUSER or _libraries is None:
+        return None
+    user = current_user()
+    return cache.answer_key(question, collection, _libraries.common_version(),
+                            user.key, _libraries.private_version(user))
+
+
+# ---------- uploads (multi-user phase 2b) ----------
+
+UPLOAD_MAX_MB = int(os.environ.get("RAG_UPLOAD_MAX_MB", "50"))      # one file
+USER_MAX_MB = int(os.environ.get("RAG_USER_MAX_MB", "500"))         # all of one user's documents
+_recent_uploads: dict[str, list[str]] = {}   # user key -> files added since their last reply
+
+
+def upload_note(user) -> str:
+    """A line for the top of the next reply: files this user just added."""
+    names = _recent_uploads.pop(user.key, None) if user is not None else None
+    return f"_Added to your documents: {', '.join(names)}. This answer searches them too._\n\n" if names else ""
+
+
+def save_upload(user, filename: str, data: bytes) -> str:
+    """Put an uploaded file into the user's own documents (recorded, so /library undo removes it).
+    Returns the name it was saved under. ValueError with the reason when refused."""
+    import hashlib
+    import tempfile
+    import sources
+    from loader import SUPPORTED
+    name = re.sub(r"[^\w.-]+", "_", Path(filename or "").name).strip("._") or "document"
+    suffix = Path(name).suffix.lower()
+    if suffix not in SUPPORTED:
+        raise ValueError(f"{filename}: only {', '.join(sorted(SUPPORTED))} files can be searched")
+    if len(data) > UPLOAD_MAX_MB * 1024 * 1024:
+        raise ValueError(f"{filename} is larger than {UPLOAD_MAX_MB} MB")
+    folder = tenancy.user_dir(user, create=True)
+    used = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+    if used + len(data) > USER_MAX_MB * 1024 * 1024:
+        raise ValueError(f"your documents would pass {USER_MAX_MB} MB; remove some with /library remove")
+    digest = hashlib.sha256(data).hexdigest()
+    stem, n = Path(name).stem, 1
+    while (folder / name).exists():
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest:
+            return name   # the same file again (Open WebUI sends a chat's files with later messages too)
+        n += 1
+        name = f"{stem}-{n}{suffix}"
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp) / name
+        staged.write_bytes(data)
+        report = sources.add_files(folder, [str(staged)])
+    if not any(line.startswith("added") for line in report):
+        raise ValueError("; ".join(report))
+    _recent_uploads.setdefault(user.key, []).append(name)
+    return name
+
+
+async def upload(request: Request):
+    """POST /v1/library/upload {"filename", "content": base64}: called by the Open WebUI filter
+    (scripts/openwebui_upload_filter.py) for each file attached in the chat, with the user's headers."""
+    import base64
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    if not MULTIUSER:
+        return JSONResponse({"error": {"message": "uploads are for multi-user mode; copy files into the "
+                                       "documents folder instead"}}, status_code=404)
+    user = tenancy.user_from_headers({k.lower(): v for k, v in request.headers.items()})
+    if user is None:
+        return JSONResponse({"error": {"message": "no user"}}, status_code=403)
+    if int(request.headers.get("content-length") or 0) > (UPLOAD_MAX_MB * 1024 * 1024) * 4 // 3 + 4096:
+        return JSONResponse({"error": {"message": f"larger than {UPLOAD_MAX_MB} MB"}}, status_code=413)
+    try:
+        body = await request.json()
+        data = base64.b64decode(body["content"], validate=True)
+        name = await run_in_threadpool(save_upload, user, str(body.get("filename") or ""), data)
+    except ValueError as err:
+        return JSONResponse({"error": {"message": str(err)}}, status_code=400)
+    except Exception:
+        return JSONResponse({"error": {"message": "body must be JSON with filename and base64 content"}},
+                            status_code=400)
+    how = tenancy.request_index(tenancy.user_dir(user), [name])   # read it now, not at the next question
+    print(f"[server] upload: {name} for user {user.key} (indexing: {how})", file=sys.stderr, flush=True)
+    return JSONResponse({"saved": name})
+
+
+UPLOAD_MARK = "[Local Document Library]"   # starts the text Open WebUI keeps for a file we took
+
+
+async def process(request: Request):
+    """PUT /v1/library/process: Open WebUI's "external document loader" (start.sh points
+    CONTENT_EXTRACTION_ENGINE=external here in multi-user mode). Open WebUI sends each file the
+    moment it is attached, raw, with the sender's signed identity and our API key. The file goes
+    into the sender's own documents and indexing starts at once; Open WebUI gets back one short
+    line instead of the file's text, so it never reads or embeds the file itself."""
+    from urllib.parse import unquote
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    if not MULTIUSER:
+        return JSONResponse({"error": {"message": "uploads are for multi-user mode"}}, status_code=404)
+    user = tenancy.user_from_headers({k.lower(): v for k, v in request.headers.items()})
+    if user is None:
+        return JSONResponse({"error": {"message": "no user"}}, status_code=403)
+    filename = re.sub(r"^[0-9a-fA-F-]{36}_", "", unquote(request.headers.get("x-filename", "")))
+    if int(request.headers.get("content-length") or 0) > UPLOAD_MAX_MB * 1024 * 1024:
+        return JSONResponse({"error": {"message": f"{filename} is larger than {UPLOAD_MAX_MB} MB"}}, status_code=413)
+    data = await request.body()
+    try:
+        name = await run_in_threadpool(save_upload, user, filename, data)
+    except ValueError as err:
+        return JSONResponse({"error": {"message": str(err)}}, status_code=400)
+    how = tenancy.request_index(tenancy.user_dir(user), [name])
+    print(f"[server] upload: {name} for user {user.key} (indexing: {how})", file=sys.stderr, flush=True)
+    return JSONResponse({"page_content": f"{UPLOAD_MARK} {name} was added to your own documents. "
+                                         "Questions search it once it is read.",
+                         "metadata": {"source": name}})
 
 
 # ---------- HTTP ----------
@@ -564,19 +804,40 @@ async def chat(request: Request):
         return JSONResponse({"error": {"message": "body must be JSON with a 'messages' list"}}, status_code=400)
     stream = bool(body.get("stream"))
     model = body.get("model") or MODEL_ID
+    user = None
+    if MULTIUSER:
+        user = tenancy.user_from_headers({k.lower(): v for k, v in request.headers.items()})
+        if user is None:
+            return JSONResponse({"error": {"message": "no user: start Open WebUI with "
+                                           "ENABLE_FORWARD_USER_INFO_HEADERS=True"}}, status_code=403)
+        if not cache.allow(user.key):
+            return JSONResponse({"error": {"message": "too many questions this minute; please wait a moment"}},
+                                status_code=429)
     cid, created, started = f"chatcmpl-{uuid.uuid4().hex[:24]}", int(time.time()), time.time()
+    who = user.key if user else "local"
+    last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
 
-    async with _thread_lock:  # one question at a time: the index and token meter are shared
+    async def answer() -> tuple[str, dict]:
+        """Wait for a turn in the fair queue, then answer in a worker thread."""
         try:
-            text, info = await run_in_threadpool(respond, messages, collection_of(model))
+            await _queue.acquire(who)
+        except fairqueue.QueueFull as err:
+            return f"Please wait: {err}. Ask again when one is answered.", {"status": "queue_full", "tokens": 0}
+        waited = round(time.time() - started, 2)
+        try:
+            text, info = await run_in_threadpool(respond, messages, collection_of(model), user)
         except Exception as err:  # Ollama down, bad document, ...
             print(f"[server] error: {type(err).__name__}: {err}", file=sys.stderr)
             text, info = f"Something went wrong while searching: {type(err).__name__}: {err}", {"status": "error", "tokens": 0}
-    last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
-    log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
-         "seconds": round(time.time() - started, 2)})
+        finally:
+            _queue.release()
+        log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
+             **({"user": user.key} if user else {}), "waited": waited,
+             "seconds": round(time.time() - started, 2)})
+        return text, info
 
     if not stream:
+        text, info = await answer()
         return JSONResponse({"id": cid, "object": "chat.completion", "created": created, "model": model,
                              "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                           "finish_reason": "stop"}],
@@ -585,6 +846,10 @@ async def chat(request: Request):
 
     async def events():
         yield chunk(cid, created, model, {"role": "assistant", "content": ""})
+        if _queue.must_wait():   # say so at once, instead of a silent wait
+            ahead = _queue.waiting() + 1
+            yield chunk(cid, created, model, {"content": f"_Waiting for a turn: {ahead} question(s) ahead._\n\n"})
+        text, _ = await answer()
         for part in text.split("\n\n"):  # the answer is ready at once; send it paragraph by paragraph
             yield chunk(cid, created, model, {"content": part + "\n\n"})
         yield chunk(cid, created, model, {}, finish="stop")
@@ -595,13 +860,21 @@ async def chat(request: Request):
 
 @asynccontextmanager
 async def lifespan(app):
-    global _thread_lock
-    _thread_lock = asyncio.Lock()
-    await run_in_threadpool(get_library)
-    start_watcher()
+    global _queue
+    _queue = fairqueue.FairQueue(concurrent_slots(), per_user=QUEUE_PER_USER)
+    if MULTIUSER:
+        if not API_KEY:
+            raise SystemExit("RAG_MULTIUSER=1 needs RAG_API_KEY: the user headers are trusted only on calls "
+                             "that carry the key (see src/tenancy.py)")
+        await run_in_threadpool(model_ids)   # opens the common collections
+        print(f"[server] multi-user mode: library {tenancy.LIBRARY_DIR}, cache {cache.kind()}",
+              file=sys.stderr, flush=True)
+    else:
+        await run_in_threadpool(get_library)
+        start_watcher()
     import warmup
     warmup.start_background()   # load the models now, not at the first question
-    print(f"[server] ready: http://{HOST}:{PORT}/v1  (model id: {MODEL_ID})", file=sys.stderr, flush=True)
+    print(f"[server] ready: http://{HOST}:{PORT}/v1  (model id: {MODEL_ID}; {_queue.slots} question(s) at once)", file=sys.stderr, flush=True)
     yield
 
 
@@ -614,7 +887,8 @@ async def dashboard(request: Request):
     return HTMLResponse(await run_in_threadpool(dash.build))
 
 
-app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"])],
+app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"]), Route("/v1/library/upload", upload, methods=["POST"]),
+                         Route("/v1/library/process", process, methods=["PUT"])],
                 lifespan=lifespan, middleware=[Middleware(LocalOnly)])
 
 if __name__ == "__main__":

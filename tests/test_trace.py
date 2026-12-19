@@ -115,7 +115,11 @@ t = lines()[-1]
 names = [s["name"] for s in t["spans"]]
 check("a rewrite is a step of its own, with the new query", "rewrite" in names and
       next(s for s in t["spans"] if s["name"] == "rewrite")["attrs"].get("query") == "custodian fees client")
-check("each search attempt is listed", len(t["attempts"]) == 2 and t["status"] == "unsure", f"{len(t['attempts'])} {t['status']}")
+import config  # noqa: E402
+self_correct = config.SELF_CORRECT and config.ANSWER_MODE == "write" and config.PICK_FROM
+attempts = 1 + (config.SELF_CORRECT_REWRITES if self_correct else config.MAX_REWRITES)
+check("each search attempt is listed", len(t["attempts"]) == attempts and t["status"] == "unsure",
+      f"{len(t['attempts'])} {t['status']}")
 check("an explicit collection is recorded", t["asked_collection"] == "investing" and t["route"]["how"] == "chosen")
 
 # 3. an error: recorded, then raised

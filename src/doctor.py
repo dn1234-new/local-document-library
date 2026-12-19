@@ -40,6 +40,16 @@ STEP_CODE = {
     "clarify_check": ("picker", "needs_clarification"),
     "rewrite": ("rag", "_answer_question"),
     "condense": ("condense", "condense"),
+    "grade_relevance": ("selfcheck", "grade_relevance"),
+    "grade_useful": ("selfcheck", "grade_useful"),
+    "regenerate": ("selfcheck", "write_checked"),
+    "research_plan": ("research", "plan"),
+    "research_gather": ("research", "gather"),
+    "research_analyze": ("research", "analyze"),
+    "research_gaps": ("research", "run"),
+    "research_web": ("research", "_web_gaps"),
+    "research_write": ("research", "write"),
+    "research_check": ("research", "check"),
 }
 
 

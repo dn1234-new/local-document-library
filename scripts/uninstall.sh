@@ -4,7 +4,7 @@
 # and keep, and asks before deleting anything.
 #   scripts/uninstall.sh         keep your documents, your Open WebUI chat history and
 #                                the Ollama models (other apps may use them)
-#   scripts/uninstall.sh --all   complete removal: also the chat history, the two Ollama
+#   scripts/uninstall.sh --all   complete removal: also the chat history, the Ollama
 #                                models this app uses, and Ollama itself if
 #                                scripts/install.sh installed it
 #   add --yes to skip the question (for scripts)
@@ -28,7 +28,7 @@ done
 
 CHATS=.webui-data
 OLLAMA="$(command -v ollama || cat "$STATE/ollama_path" 2>/dev/null || true)"
-MODELS="$(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL) = "([^"]*)".*/\2/p' src/config.py | tr '\n' ' ')"
+MODELS="$(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL|GRADE_MODEL) = "([^"]*)".*/\2/p' src/config.py | tr '\n' ' ')"
 OLLAMA_HOW=""
 [ -f "$MANIFEST" ] && OLLAMA_HOW="$(awk '$1 == "ollama" {print $2; exit}' "$MANIFEST")"
 
@@ -65,6 +65,7 @@ printf '  %s\n' "${plan[@]}"
 echo "It will keep:"
 [ -d data ] && echo "  your documents in data/"
 [ -d collections ] && echo "  your documents in collections/"
+[ -d research ] && echo "  your research reports in research/"
 if [ "$ALL" = 0 ]; then
   [ -e "$CHATS" ] && echo "  your Open WebUI chat history in $CHATS/"
   [ -n "$OLLAMA" ] && echo "  Ollama and its models ($MODELS)"

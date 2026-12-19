@@ -101,12 +101,13 @@ reply exactly: The web pages found do not answer this question."""
 def summarize(question: str, pages: list[dict]) -> str:
     """A short answer written by the chat model from the excerpts. Not verified."""
     from langchain_ollama import ChatOllama
-    from config import CHAT_MODEL, CHAT_NUM_CTX, KEEP_ALIVE, OLLAMA_URL
+    from config import CHAT_NUM_CTX, KEEP_ALIVE, OLLAMA_URL
+    import models
 
     excerpts = "\n\n".join(f"[{i + 1}] {p['title']} ({p['url']})\n{p['text'][:SUMMARY_CHARS]}"
                             for i, p in enumerate(pages))
     try:
-        llm = ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_URL, temperature=0, keep_alive=KEEP_ALIVE,
+        llm = ChatOllama(model=models.for_stage("web_summary"), base_url=OLLAMA_URL, temperature=0, keep_alive=KEEP_ALIVE,
                          num_ctx=CHAT_NUM_CTX)
         return llm.invoke(SUMMARY_PROMPT.format(question=question, excerpts=excerpts)).content.strip()
     except Exception as exc:

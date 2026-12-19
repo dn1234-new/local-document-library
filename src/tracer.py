@@ -50,6 +50,11 @@ def preset(**attrs) -> None:
     _local.pending = {**getattr(_local, "pending", {}), **attrs}
 
 
+def discard_preset() -> None:
+    """Drop fields set by preset() when no trace follows (a cached answer, say)."""
+    _local.pending = {}
+
+
 def _now_ms(t0: float) -> float:
     return round((time.perf_counter() - t0) * 1000, 1)
 
@@ -65,6 +70,18 @@ def start(question: str, **attrs) -> dict:
 
 def current() -> dict | None:
     return _get()
+
+
+@contextmanager
+def separate():
+    """Inside this block, start()/finish() make a trace of their own; the trace that was open
+    before (if any) is open again after. Research runs (src/research.py) trace each sub-question
+    as its own record, linked to the run, while the run itself is one more record."""
+    saved = _get()
+    try:
+        yield
+    finally:
+        _set(saved)
 
 
 def annotate(**attrs) -> None:
