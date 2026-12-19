@@ -280,6 +280,10 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
             headers={**auth, "x-filename": "a.txt"}).status_code == 403)
       t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": L.id},
                     json={"model": "document-search", "messages": [{"role": "user", "content": "What is the owl code?"}]}).json()
+      tagged = {"role": "user", "content": '<attached_files>\n<file type="file" id="1" name="owl.txt"/>\n'
+                '</attached_files>\n\nWhat is the owl code?'}
+      check("Open WebUI's attached-file list is not part of the question",
+            server.text_of(tagged) == "What is the owl code?", server.text_of(tagged))
       check("attach-time upload is found by the next question", "7731" in t["choices"][0]["message"]["content"])
       models = [m["id"] for m in http.get("/v1/models", headers=auth).json()["data"]]
       check("model list names no private collection", tenancy.PRIVATE not in " ".join(models), models)

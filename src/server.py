@@ -263,11 +263,16 @@ def collection_of(model: str) -> str | None:
 
 # ---------- reading the chat ----------
 
+ATTACHED_FILES = re.compile(r"^\s*<attached_files>.*?</attached_files>\s*", re.S)
+
+
 def text_of(message: dict) -> str:
+    """A message's text. Open WebUI puts a list of the attached files (<attached_files>...) in front
+    of the user's words; that list is not part of the question."""
     c = message.get("content", "")
     if isinstance(c, list):  # OpenAI "parts" format
-        return " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
-    return str(c or "")
+        c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+    return ATTACHED_FILES.sub("", str(c or ""), count=1)
 
 
 def is_background_task(text: str) -> str | None:
