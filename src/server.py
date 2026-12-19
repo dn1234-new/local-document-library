@@ -25,7 +25,6 @@ Rules (same as the MCP server):
     and the result is labelled "not verified".
 Built on Starlette (installed together with the mcp package), so nothing new to install.
 """
-import asyncio
 import json
 import os
 import re
@@ -56,6 +55,7 @@ tracer.SOURCE = "chat"   # who asked, in logs/traces.jsonl
 from config import AUTO_RELOAD  # noqa: E402
 from library import documents_key, open_library  # noqa: E402
 import cache  # noqa: E402
+import fairqueue  # noqa: E402
 import tenancy  # noqa: E402
 
 # Multi-user mode (src/tenancy.py, RAG_MULTIUSER=1): documents come from RAG_LIBRARY_DIR (common/ and
@@ -85,7 +85,19 @@ _library_key = None   # documents_key() when _library was opened
 _libraries = None     # multi-user mode: tenancy.Libraries
 _who = threading.local()   # multi-user mode: the user of the question this thread is answering
 _reload_lock = threading.Lock()
-_thread_lock = None  # created in lifespan (needs a running loop)
+_queue = None   # fairqueue.FairQueue, created in lifespan
+# Questions answered at once. Single-user: 1 (as before). Multi-user: Ollama's parallel slots.
+QUEUE_PER_USER = int(os.environ.get("RAG_QUEUE_PER_USER", "3"))
+
+
+def concurrent_slots() -> int:
+    setting = os.environ.get("RAG_CONCURRENT", "").strip()
+    if setting.isdigit() and int(setting) > 0:
+        return int(setting)
+    if not MULTIUSER:
+        return 1
+    import workers
+    return workers.model_slots()
 
 # Skills (/skills, /<skill>, src/skills.py). A step that writes files or goes online waits for a
 # "yes"; the waiting step is kept here (in memory, for CONFIRM_MINUTES) under a code shown in the reply.
@@ -643,19 +655,30 @@ async def chat(request: Request):
             return JSONResponse({"error": {"message": "too many questions this minute; please wait a moment"}},
                                 status_code=429)
     cid, created, started = f"chatcmpl-{uuid.uuid4().hex[:24]}", int(time.time()), time.time()
+    who = user.key if user else "local"
+    last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
 
-    async with _thread_lock:  # one question at a time: the index and token meter are shared
+    async def answer() -> tuple[str, dict]:
+        """Wait for a turn in the fair queue, then answer in a worker thread."""
+        try:
+            await _queue.acquire(who)
+        except fairqueue.QueueFull as err:
+            return f"Please wait: {err}. Ask again when one is answered.", {"status": "queue_full", "tokens": 0}
+        waited = round(time.time() - started, 2)
         try:
             text, info = await run_in_threadpool(respond, messages, collection_of(model), user)
         except Exception as err:  # Ollama down, bad document, ...
             print(f"[server] error: {type(err).__name__}: {err}", file=sys.stderr)
             text, info = f"Something went wrong while searching: {type(err).__name__}: {err}", {"status": "error", "tokens": 0}
-    last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
-    log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
-         **({"user": user.key} if user else {}),
-         "seconds": round(time.time() - started, 2)})
+        finally:
+            _queue.release()
+        log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
+             **({"user": user.key} if user else {}), "waited": waited,
+             "seconds": round(time.time() - started, 2)})
+        return text, info
 
     if not stream:
+        text, info = await answer()
         return JSONResponse({"id": cid, "object": "chat.completion", "created": created, "model": model,
                              "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                           "finish_reason": "stop"}],
@@ -664,6 +687,10 @@ async def chat(request: Request):
 
     async def events():
         yield chunk(cid, created, model, {"role": "assistant", "content": ""})
+        if _queue.must_wait():   # say so at once, instead of a silent wait
+            ahead = _queue.waiting() + 1
+            yield chunk(cid, created, model, {"content": f"_Waiting for a turn: {ahead} question(s) ahead._\n\n"})
+        text, _ = await answer()
         for part in text.split("\n\n"):  # the answer is ready at once; send it paragraph by paragraph
             yield chunk(cid, created, model, {"content": part + "\n\n"})
         yield chunk(cid, created, model, {}, finish="stop")
@@ -674,8 +701,8 @@ async def chat(request: Request):
 
 @asynccontextmanager
 async def lifespan(app):
-    global _thread_lock
-    _thread_lock = asyncio.Lock()
+    global _queue
+    _queue = fairqueue.FairQueue(concurrent_slots(), per_user=QUEUE_PER_USER)
     if MULTIUSER:
         if not API_KEY:
             raise SystemExit("RAG_MULTIUSER=1 needs RAG_API_KEY: the user headers are trusted only on calls "
@@ -688,7 +715,7 @@ async def lifespan(app):
         start_watcher()
     import warmup
     warmup.start_background()   # load the models now, not at the first question
-    print(f"[server] ready: http://{HOST}:{PORT}/v1  (model id: {MODEL_ID})", file=sys.stderr, flush=True)
+    print(f"[server] ready: http://{HOST}:{PORT}/v1  (model id: {MODEL_ID}; {_queue.slots} question(s) at once)", file=sys.stderr, flush=True)
     yield
 
 

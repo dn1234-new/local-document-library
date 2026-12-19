@@ -24,6 +24,7 @@ tests/heldout_routing_questions.json checks it once.
 import hashlib
 import re
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -57,11 +58,16 @@ class Library:
         self.indexes = indexes
         self.names = list(indexes)
         self._all = None   # every collection as one index, built the first time it is needed
+        self._all_lock = threading.Lock()   # two questions at once must not build it twice
 
     @property
     def all_index(self) -> "rag.Index":
         """All collections' chunks and vectors in one in-memory index (no store, exact search).
         Settings are merged; a collection's top-level condition groups apply only to its own files."""
+        with self._all_lock:
+            return self._build_all()
+
+    def _build_all(self) -> "rag.Index":
         if self._all is None:
             if len(self.indexes) == 1:
                 self._all = next(iter(self.indexes.values()))

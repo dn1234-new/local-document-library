@@ -224,6 +224,107 @@ m = cache._Memory()
 m.set("x", "y", ex=-1)
 check("memory entries expire", m.get("x") is None)
 
+# ---------- several questions at once (phase 2a) ----------
+print("several questions at once")
+import asyncio  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+import fairqueue  # noqa: E402
+import picker  # noqa: E402
+
+seen = {}
+
+
+def configured(name, groups, pause):
+    picker.configure({"condition_groups": groups})
+    time.sleep(pause)   # the other thread configures meanwhile
+    seen[name] = set(picker.CONDITION_GROUPS)
+
+
+t1 = threading.Thread(target=configured, args=("one", {"plan": {"A": ["a"]}}, 0.3))
+t2 = threading.Thread(target=configured, args=("two", {"term": {"B": ["b"]}}, 0.0))
+t1.start(); time.sleep(0.1); t2.start(); t1.join(); t2.join()
+check("each thread keeps its own collection's condition groups", seen == {"one": {"plan"}, "two": {"term"}}, seen)
+
+
+async def queue_order():
+    q = fairqueue.FairQueue(1, per_user=3)
+    order = []
+
+    async def ask_q(user, n):
+        await q.acquire(user)
+        order.append(f"{user}{n}")
+        await asyncio.sleep(0.01)
+        q.release()
+
+    await q.acquire("x")   # hold the only slot while everyone queues
+    tasks = [asyncio.create_task(ask_q("a", i)) for i in range(3)]
+    await asyncio.sleep(0)
+    tasks += [asyncio.create_task(ask_q("b", 0)), asyncio.create_task(ask_q("c", 0))]
+    await asyncio.sleep(0)
+    full = False
+    try:
+        await asyncio.wait_for(q.acquire("a"), 0.01)
+    except fairqueue.QueueFull:
+        full = True
+    q.release()
+    await asyncio.gather(*tasks)
+    return order, full, q.busy
+
+
+order, full, busy = asyncio.run(queue_order())
+check("users take turns: one busy user does not block the others", order[:3] == ["a0", "b0", "c0"], order)
+check("at most 3 waiting questions per user", full)
+check("every slot is returned", busy == 0, busy)
+
+
+async def cancelled_wait():
+    q = fairqueue.FairQueue(1)
+    await q.acquire("x")
+    t = asyncio.create_task(q.acquire("y"))
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        pass
+    q.release()
+    return q.busy, q.waiting()
+
+
+check("a client that leaves while waiting frees its place", asyncio.run(cancelled_wait()) == (0, 0))
+
+try:
+    import httpx
+except ImportError:
+    httpx = None
+if httpx is None:
+    print("SKIP  parallel HTTP check: httpx not installed")
+else:
+    def slow_answer(index, question, extra_context=None):
+        time.sleep(0.5)
+        return fake_answer(index, question, extra_context)
+
+    async def two_at_once():
+        rag.answer_question = slow_answer
+        server._queue = fairqueue.FairQueue(2)
+        transport = httpx.ASGITransport(app=server.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as http:
+            def req(uid, q):
+                return http.post("/v1/chat/completions", headers={"Authorization": "Bearer test-key",
+                                 "x-openwebui-user-id": uid},
+                                 json={"model": "document-search", "messages": [{"role": "user", "content": q}]})
+            t = time.time()
+            rs = await asyncio.gather(req("p1", "How many books can members borrow? one"),
+                                      req("p2", "How many books can members borrow? two"))
+            took = time.time() - t
+        rag.answer_question = fake_answer
+        return [r.status_code for r in rs], took
+
+    codes, took = asyncio.run(two_at_once())
+    check("two users are answered side by side (2 slots)", codes == [200, 200] and took < 0.95, (codes, took))
+
 # ---------- admin command line ----------
 print("admin command line")
 check("a user's folder notes its owner", tenancy.folder_of_email("c@example.org") == tenancy.user_dir(C))

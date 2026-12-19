@@ -14,35 +14,61 @@ No language model is used here. This module:
 Scoring by similarity happens in rag.py, which owns the embedding model.
 """
 import re
+import threading
+from collections.abc import MutableMapping
 
 # Words that change which answer applies. A sentence is rejected when it names a
 # different value of a group than the question does and not the question's value.
 # Empty by default: each document collection can define its own groups in
 # data/collection.json (see collection.py). rag.open_collection() calls configure().
 # Shape: {"plan": {"Basic": ["basic"], "Premium": ["premium"]}}
-CONDITION_GROUPS: dict[str, dict[str, list[str]]] = {}
+class _Settings(MutableMapping):
+    """One of the three settings below. Each thread answering a question has its own copy (set by
+    configure()), so the chat server can answer users of different collections side by side; a
+    thread that never called configure() (a worker helping an answer) sees the last one configured."""
+
+    def __init__(self, name: str):
+        self._name = name
+        self._shared: dict = {}
+
+    def _d(self) -> dict:
+        mine = getattr(_thread, "settings", None)
+        return mine[self._name] if mine is not None else self._shared
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __setitem__(self, k, v):
+        self._d()[k] = v
+
+    def __delitem__(self, k):
+        del self._d()[k]
+
+    def __iter__(self):
+        return iter(list(self._d()))
+
+    def __len__(self):
+        return len(self._d())
+
+
+_thread = threading.local()
+CONDITION_GROUPS = _Settings("condition_groups")   # Shape: {"plan": {"Basic": ["basic"], "Premium": ["premium"]}}
 # Optional fixed wording per group; without it the question is built from the values.
-CLARIFY_WORDING: dict[str, str] = {}
+CLARIFY_WORDING = _Settings("clarify")
 # Which files each group applies to; a group missing here (or None) applies to every file.
-GROUP_FILES: dict[str, set[str] | None] = {}
-
-
-_CONFIGURED = {"settings": None}
+GROUP_FILES = _Settings("group_files")
 
 
 def configure(settings: dict) -> None:
-    """Replace the condition groups with those of the collection being queried. The same settings
-    again change nothing: answers running side by side on one collection (research gatherers,
-    src/research.py) never see the groups emptied for a moment by another thread."""
-    if settings is _CONFIGURED["settings"]:
-        return
-    _CONFIGURED["settings"] = settings
-    CONDITION_GROUPS.clear()
-    CONDITION_GROUPS.update(settings.get("condition_groups", {}))
-    CLARIFY_WORDING.clear()
-    CLARIFY_WORDING.update(settings.get("clarify", {}))
-    GROUP_FILES.clear()
-    GROUP_FILES.update(settings.get("group_files", {}))
+    """Use the condition groups of the collection being queried, in this thread (and as the
+    default for threads that never configure)."""
+    own = {"condition_groups": dict(settings.get("condition_groups", {})),
+           "clarify": dict(settings.get("clarify", {})),
+           "group_files": dict(settings.get("group_files", {}))}
+    _thread.settings = own
+    for name, holder in (("condition_groups", CONDITION_GROUPS), ("clarify", CLARIFY_WORDING),
+                         ("group_files", GROUP_FILES)):
+        holder._shared = own[name]
 
 
 def applies(group: str, file: str | None) -> bool:
