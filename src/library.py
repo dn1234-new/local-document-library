@@ -22,6 +22,7 @@ ROUTE_MARGIN 0.06 was chosen from the #6 run (tests/test_routing.py); the fresh 
 tests/heldout_routing_questions.json checks it once.
 """
 import hashlib
+import os
 import re
 import sys
 import threading
@@ -29,11 +30,15 @@ from pathlib import Path
 
 import numpy as np
 
+import meter
+import outline
 import rag
 import tracer
 from config import ROUTE_MARGIN
 from loader import SUPPORTED
 
+OVERVIEW = os.environ.get("RAG_OVERVIEW", "1") != "0"   # whole-document questions answered from outlines
+PRIVATE = "my-documents"   # a user's own documents in multi-user mode (src/tenancy.py)
 ALL = "all collections"   # result["collection"] when every collection was searched together
 
 _AT = re.compile(r"^\s*@([\w-]+)\s*:?\s*(.*)$", re.S)
@@ -134,6 +139,15 @@ class Library:
         and "trace_id" (its record in logs/traces.jsonl, see tracer.py)."""
         tracer.start(question, extra_context=extra_context, asked_collection=collection)
         try:
+            if OVERVIEW and not extra_context:
+                with tracer.span("overview") as sp:
+                    kind = outline.is_overview(question, rag.ask, rag.parse)
+                    sp["kind"] = kind
+                    result = self.overview(question, kind, collection) if kind else None
+                    sp["answered"] = bool(result)
+                if result:
+                    result["trace_id"] = tracer.finish(result)
+                    return result
             with tracer.span("route") as sp:
                 r = self.route(question, extra_context, collection)
                 sp["how"], sp["collection"] = r["how"], r["collection"]
@@ -147,6 +161,37 @@ class Library:
         result["route"] = r
         result["trace_id"] = tracer.finish(result)
         return result
+
+    def overview(self, question: str, kind: str, collection: str | None = None) -> dict | None:
+        """The answer to a question about a whole document (src/outline.py), or None to search as usual."""
+        indexes = {collection: self.indexes[collection]} if collection in self.indexes else self.indexes
+        meter.reset()
+        picked = outline.pick_document(question, indexes, private=PRIVATE if PRIVATE in indexes else None)
+        base = {"answer_mode": "outline", "evidence": [], "route": {"how": "overview", "kind": kind}}
+        if isinstance(picked, list):
+            names = [f for _, f in picked]
+            shown = "\n".join(f"- {f}" for f in names[:20]) + (f"\n- ... and {len(names) - 20} more" if len(names) > 20 else "")
+            return {**base, "status": "clarify", "collection": ALL, "tokens": meter.snapshot(),
+                    "answer": f"Which document do you mean? Name it in your question:\n\n{shown}"}
+        name, file = picked
+        o = outline.outline(indexes[name], file)
+        if not o["items"]:
+            if kind == "summary":
+                return None   # no outline: the usual search may still find an introduction
+            return {**base, "status": "unsure", "collection": name, "tokens": meter.snapshot(),
+                    "answer": f"I could not find a contents page, bookmarks or chapter headings in {file}, "
+                              "so I cannot list its contents. Ask about a topic in it instead."}
+        listing = outline.render(o)
+        if kind == "contents":
+            return {**base, "status": "answered", "collection": name, "tokens": meter.snapshot(),
+                    "answer": f"**Contents of {file}** (from its {o['how']}):\n\n{listing}"}
+        written = outline.summarize(question, indexes[name], file, o)
+        if not written:
+            return {**base, "status": "answered", "collection": name, "tokens": meter.snapshot(),
+                    "answer": f"I could not write a checked summary, but this is what **{file}** covers "
+                              f"(from its {o['how']}):\n\n{listing}"}
+        return {**base, "status": "answered", "collection": name, "tokens": meter.snapshot(),
+                "answer": f"{written}\n\n**What {file} covers** (from its {o['how']}):\n\n{listing}"}
 
     def index_for(self, question: str) -> "rag.Index":
         """The index a question routes to (used for context lines such as the web search query)."""

@@ -26,6 +26,9 @@ def where(e):
 
 
 def show(result):
+    if result.get("answer_mode") == "outline":   # a whole-document question (src/outline.py)
+        print(result["answer"])
+        return result["status"] == "answered"
     if result["status"] == "answered" and result.get("answer_mode") == "write":
         cited = [e for e in result["evidence"] if e.get("cited")]
         others = [e for e in result["evidence"] if not e.get("cited")]
@@ -107,13 +110,13 @@ if result.get("collection") and len(library.names) > 1:
 if result.get("trace_id") and tracer.ENABLED:
     print(f"[trace: {result['trace_id']}  (python src/trace_show.py {result['trace_id'][:6]})]")
 if not show(result):
-    if result["status"] == "clarify":
+    if result["status"] == "clarify" and result.get("clarifying_question"):
         extra = ask_user(f"\n{result['clarifying_question']} (press Enter to skip): ").strip()
         if extra:
             print()
             result = library.answer(question, extra_context=extra)
             if show(result):
                 sys.exit(0)
-    if result["status"] != "answered":
+    if result["status"] != "answered" and result.get("answer_mode") != "outline":
         index = library.index_for(question)
         offer_web_search(question, index.about_for(index.retrieve(question)))

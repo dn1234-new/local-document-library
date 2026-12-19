@@ -349,6 +349,8 @@ def format_result(result: dict) -> str:
 
 
 def _format_result(result: dict) -> str:
+    if result.get("answer_mode") == "outline":   # a whole-document question (src/outline.py)
+        return result["answer"]
     ev = result.get("evidence") or []
     status = result["status"]
     if status == "answered" and result.get("answer_mode") == "write":
