@@ -622,7 +622,7 @@ def _answer_key(question: str, collection: str | None) -> str | None:
 
 # ---------- uploads (multi-user phase 2b) ----------
 
-UPLOAD_MAX_MB = int(os.environ.get("RAG_UPLOAD_MAX_MB", "50"))      # one file
+UPLOAD_MAX_MB = int(os.environ.get("RAG_UPLOAD_MAX_MB", "150"))      # one file
 USER_MAX_MB = int(os.environ.get("RAG_USER_MAX_MB", "500"))         # all of one user's documents
 _recent_uploads: dict[str, list[str]] = {}   # user key -> files added since their last reply
 
