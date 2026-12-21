@@ -140,7 +140,7 @@ class Library:
         and "trace_id" (its record in logs/traces.jsonl, see tracer.py)."""
         tracer.start(question, extra_context=extra_context, asked_collection=collection)
         try:
-            if OVERVIEW and not extra_context:
+            if OVERVIEW and not extra_context and not topic.wants_summary(question):
                 with tracer.span("overview") as sp:
                     kind = outline.is_overview(question, rag.ask, rag.parse)
                     sp["kind"] = kind

@@ -660,7 +660,8 @@ def _evidence(index: Index, u: dict) -> dict:
     info = _source_info(index, u["chunk"])
     # A running header glued to the start of a sentence ("TITLE OF THE PAPER 33 The theory ...") is
     # left out of the quote; what remains is still the document's own words.
-    quote = trim_headers(u["text"], _repeated_lines(index, info.get("file"))) or u["text"]
+    file = info.get("file")
+    quote = trim_headers(u["text"], _repeated_lines(index, file) | _page_headers(index, file)) or u["text"]
     return {**info, "quote": quote, "score": u["score"], "negated": u["negated"], "verified": u["verified"]}
 
 

@@ -276,8 +276,11 @@ def forget_user(key: str, root: Path | None = None) -> list[str]:
     name = store_name(folder)
     gone = []
     with locks.index_lock(name):
+        import formats
+        import summary
         for d in [folder, *Path(STORE_DIR).glob(f"*/*/collections/{name}"),
-                  STUDY_DIR / "users" / key, RESEARCH_DIR / "users" / key]:
+                  STUDY_DIR / "users" / key, RESEARCH_DIR / "users" / key,
+                  summary.folder_dir(folder), formats.converted_dir(folder)]:
             if d.exists():
                 shutil.rmtree(d)
                 gone.append(str(d.relative_to(ROOT)) if d.is_relative_to(ROOT) else str(d))

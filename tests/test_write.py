@@ -168,7 +168,13 @@ try:
     rag.ANSWER_MODE = "write"
     pipeline_ask("Refunds are paid within five days.", "Refunds are paid")
     text = server.format_result(rag.answer_question(ix, "How long do refunds take?"))
-    check("chat server shows the answer, then the evidence with its source",
+    check("chat server shows the answer and its page; the quotes only when asked for",
+          text.startswith("Refunds are paid within five days.") and "**Evidence**" not in text
+          and "Sources: a.pdf, page 3" in text, text)
+    server.SHOW_EVIDENCE = True
+    text = server.format_result(rag.answer_question(ix, "How long do refunds take?"))
+    server.SHOW_EVIDENCE = False
+    check("RAG_SHOW_EVIDENCE=1: the evidence under every answer, as before",
           text.startswith("Refunds are paid within five days.") and "**Evidence**" in text and "a.pdf, page 3" in text, text)
 except ImportError as exc:
     print(f"SKIP  chat server format ({exc})")

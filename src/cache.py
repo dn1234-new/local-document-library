@@ -18,6 +18,7 @@ RAG_ANSWER_CACHE_SECONDS=0 turns the answer cache off. RAG_USER_RATE is question
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -126,10 +127,25 @@ def allow(user_key: str, limit: int | None = None) -> bool:
 
 # ---------- answer cache ----------
 
+FILLER = re.compile(r"^(?:(?:hi|hey|hello|ok|okay|so|please|kindly)\b[\s,]*|(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+                    r"(?:tell\s+me\s+)?|tell\s+me\s+)+|[\s,]*\b(?:please|thanks|thank\s+you)\s*$", re.I)
+
+
+def same_question(question: str) -> str:
+    """The question as the answer cache compares it: case, punctuation, a polite opening or ending,
+    and British -ise spellings do not make a different question ("Summarise ...!" = "summarize ...").
+    Numbers, $ and % are kept: they change the answer."""
+    q = question.lower().replace("’", "'")
+    q = re.sub(r"(?<=\w)is(e|es|ed|ing|ation|ations)\b", r"iz\1", q)
+    q = re.sub(r"[^\w\s$%.]|(?<!\d)\.|\.(?!\d)", " ", q)
+    q = " ".join(q.split())
+    return FILLER.sub("", q).strip() or q
+
+
 def answer_key(question: str, collection: str | None, common_version: str,
                user_key: str | None = None, private_version: str | None = None) -> str:
     """Shared key when private_version is None (the user has no private documents), else the user's own."""
-    q = " ".join(question.lower().split())
+    q = same_question(question)
     scope = "common" if private_version is None else f"user:{user_key}:{private_version}"
     raw = json.dumps([q, collection or "", common_version, scope])
     own = "" if private_version is None else f"user:{user_key}:"   # so forget_user can find them
@@ -170,3 +186,33 @@ def put_answer(key: str, value: dict) -> None:
         return
     c = client()
     _safe(lambda: c.set(key, json.dumps(value, ensure_ascii=False), ex=ANSWER_SECONDS))
+
+
+# ---------- quotes kept for "evidence" ----------
+# An answer shows its pages; its quotes are kept here for a day and shown when the user replies
+# "evidence". They are found by the end of the answer's own text (the reply as the chat sends it
+# back), under the user's key, so forget_user deletes them with the user's cached answers.
+
+EVIDENCE_SECONDS = 86400
+
+
+def _evidence_key(scope: str, reply: str) -> str:
+    text = re.sub(r"[^a-z0-9]+", "", reply.lower())
+    return f"{PREFIX}answer:user:{scope}:ev:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
+
+
+def put_evidence(scope: str, reply: str, evidence: str) -> None:
+    c = client()
+    _safe(lambda: c.set(_evidence_key(scope, reply), evidence, ex=EVIDENCE_SECONDS))
+
+
+def get_evidence(scope: str, reply: str) -> str | None:
+    """The reply as the chat sends it back can start with notes the answer did not have
+    ("Searching for: ..."), so it is tried from each of its first few paragraphs."""
+    c = client()
+    paras = re.split(r"\n\s*\n", reply.strip())
+    for i in range(min(len(paras), 6)):
+        raw = _safe(lambda: c.get(_evidence_key(scope, "\n\n".join(paras[i:]))))
+        if raw is not None:
+            return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    return None

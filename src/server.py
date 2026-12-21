@@ -56,6 +56,7 @@ from config import AUTO_RELOAD  # noqa: E402
 from library import documents_key, open_library  # noqa: E402
 import cache  # noqa: E402
 import fairqueue  # noqa: E402
+import summary  # noqa: E402
 import tenancy  # noqa: E402
 
 # Multi-user mode (src/tenancy.py, RAG_MULTIUSER=1): documents come from RAG_LIBRARY_DIR (common/ and
@@ -79,9 +80,18 @@ NEED_DETAIL = "I need one detail to answer this."
 OFFER_WEB = 'Reply "search online" if you want me to try the web (the result will be marked not verified).'
 SEARCHING_FOR = "Searching for: "  # first line of a reply when the question was rewritten from the chat
 WEB_WORDS = {"search online", "search the web", "search web", "yes search online"}
+# Under an answer: its pages, and the quotes only when asked for ("evidence"). RAG_SHOW_EVIDENCE=1
+# shows the quotes under every answer, as before. RAG_SHOW_TIME=0 leaves out the response time line.
+SHOW_EVIDENCE = os.environ.get("RAG_SHOW_EVIDENCE", "0") == "1"
+SHOW_TIME = os.environ.get("RAG_SHOW_TIME", "1") != "0"
+SOURCES = "Sources: "
+ASK_EVIDENCE = 'Reply **evidence** to see the quotes.'
+EVIDENCE_WORDS = re.compile(r"^(?:show\s+(?:me\s+)?)?(?:the\s+)?(?:evidence|quotes?|sources|citations?|proof)(?:\s+please)?$")
+TIMED = {"answered", "unsure", "clarify", "web"}   # replies that get the response time line
 
 _library = None
 _library_key = None   # documents_key() when _library was opened
+_library_gen = 0      # counts libraries opened (single-user answer cache version)
 _libraries = None     # multi-user mode: tenancy.Libraries
 _who = threading.local()   # multi-user mode: the user of the question this thread is answering
 _reload_lock = threading.Lock()
@@ -240,6 +250,8 @@ def _single_library():
             print(f"[server] loading documents from {DATA_DIR}", file=sys.stderr, flush=True)
             _library = open_library(str(DATA_DIR))
             _library_key = key
+            global _library_gen
+            _library_gen += 1
         return _library
 
 
@@ -339,6 +351,75 @@ def quote_block(text: str) -> str:
     return "\n".join("> " + line if line.strip() else ">" for line in text.strip().splitlines())
 
 
+def diagram_lines(result: dict) -> list[str]:
+    """A diagram the question asked for (src/summary.py draws it): marked as not checked."""
+    code = result.get("diagram")
+    if code is None:
+        return []
+    if not code:
+        return ["", "_I could not draw a usable diagram for this._"]
+    return ["", "**Diagram** (drawn by the model from the passages; not checked like the sentences above):", "",
+            "```mermaid", code, "```"]
+
+
+def pages_of(evidence: list[dict]) -> str:
+    """'book.pdf, pages 44, 45; notes.md': the places the answer comes from, file by file."""
+    by_file: dict[str, list[str]] = {}
+    for e in evidence:
+        spots = by_file.setdefault(e["file"], [])
+        spot = e.get("where") or (str(e["page"]) if e.get("page") else None)
+        if spot and spot not in spots:
+            spots.append(spot)
+    parts = []
+    for f, spots in by_file.items():
+        if not spots:
+            parts.append(f)
+        elif all(x.isdigit() for x in spots):
+            nums = sorted(int(x) for x in spots)
+            parts.append(f"{f}, page{'s' if len(nums) > 1 else ''} {', '.join(map(str, nums))}")
+        else:
+            parts.append(f"{f}, {'; '.join(spots)}")
+    return "; ".join(parts) or "the documents"
+
+
+def evidence_reply(result: dict) -> str | None:
+    """What "evidence" shows after an answer whose quotes were left out, or None."""
+    if SHOW_EVIDENCE or result.get("status") != "answered":
+        return None
+    if result.get("answer_mode") == "summary":
+        return result.get("evidence_text")
+    if result.get("answer_mode") != "write":
+        return None
+    ev = result.get("evidence") or []
+    out = ["**Evidence** (copied word for word):"]
+    out += [quote_block(f"{e['quote']}\n({where(e)})") + "\n" for e in ev if e.get("cited")]
+    others = [e for e in ev if not e.get("cited")][:OTHERS]
+    if others:
+        out += ["", "Other close passages:"] + [f"- ({where(e)}) {e['quote'][:QUOTE_CHARS]}" for e in others]
+    return "\n".join(out)
+
+
+def _evidence_scope() -> str:
+    user = current_user() if MULTIUSER else None
+    return user.key if user else "local"
+
+
+def remember_evidence(reply: str, evidence: str | None) -> None:
+    if evidence:
+        cache.put_evidence(_evidence_scope(), reply.split("_" + SOURCES)[0], evidence)
+
+
+def recall_evidence(messages: list[dict]) -> str:
+    prev = next((text_of(m) for m in reversed(messages[:-1]) if m.get("role") == "assistant"), "")
+    if "_" + SOURCES not in prev:
+        return "The last answer has no quotes left out: what it is based on is shown with it."
+    found = cache.get_evidence(_evidence_scope(), prev.replace("&lt;", "<").split("_" + SOURCES)[0]) if prev else None
+    if found:
+        return found
+    return ("I no longer have the quotes for that answer (they are kept for a day). "
+            "Ask the question again, then reply **evidence**.")
+
+
 def format_result(result: dict) -> str:
     text = _format_result(result)
     flagged = result.get("flagged") or []
@@ -354,9 +435,24 @@ def _format_result(result: dict) -> str:
         return result["answer"]
     ev = result.get("evidence") or []
     status = result["status"]
+    if status == "answered" and result.get("answer_mode") == "summary":   # a chapter summary (src/summary.py)
+        if SHOW_EVIDENCE:
+            return result["answer"] + "\n\n" + result["evidence_text"]
+        return result["answer"] + f"\n\n_{SOURCES}{result['sources']}. Reply **evidence** to see what each sentence was checked against._"
+    if status == "answered" and result.get("answer_mode") == "write" and not SHOW_EVIDENCE:
+        cited = [e for e in ev if e.get("cited")]
+        out = [result["answer"].strip()]
+        dropped = (result.get("written") or {}).get("dropped") or []
+        if dropped:
+            out += ["", f"_{len(dropped)} sentence(s) left out because the passages do not support them._"]
+        if result.get("polarity_differs"):
+            out += ["", "**Note:** some close passages say NOT or no. Reply **evidence** and read them before relying on this answer."]
+        out += diagram_lines(result)
+        out += ["", f"_{SOURCES}{pages_of(cited or ev[:1])}. {ASK_EVIDENCE}_"]
+        return "\n".join(out)
     if status == "answered" and result.get("answer_mode") == "write":
         cited = [e for e in ev if e.get("cited")]
-        out = [result["answer"].strip(), "", "**Evidence** (copied word for word):"]
+        out = [result["answer"].strip()] + diagram_lines(result) + ["", "**Evidence** (copied word for word):"]
         out += [quote_block(f"{e['quote']}\n({where(e)})") + "\n" for e in cited]
         dropped = (result.get("written") or {}).get("dropped") or []
         if dropped:
@@ -569,6 +665,8 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
     plain = _plain(last_user)
     if len(plain.split()) <= 10 and (LIST_DOCS.match(plain) or REINDEX.match(plain)):
         return library_reply("list" if LIST_DOCS.match(plain) else "reindex"), {"status": "library", "tokens": 0}
+    if EVIDENCE_WORDS.match(plain.lower()) and any(m.get("role") == "assistant" for m in messages):
+        return recall_evidence(messages), {"status": "evidence", "tokens": 0}
     action = interpret(messages)
     kind = action["kind"]
     if kind == "task":
@@ -595,17 +693,21 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
         return ("There are no documents to search yet. Add a web page to your own documents with "
                 "/library add <web address>, or ask an admin to add documents to the common library."), \
             {"status": "empty_library", "tokens": 0}
+    summary.schedule(lib)   # chapter summaries made ahead, in the background (src/summary.py)
     key = _answer_key(question, collection) if not action["detail"] else None
     hit = cache.get_answer(key) if key else None
     if hit:
         tracer.discard_preset()   # no trace for a cached answer
+        remember_evidence(hit["text"], hit.get("evidence"))
         return shown + hit["text"], {"status": "answered", "tokens": condense_tokens, "cached": True,
                                      "condense_tokens": condense_tokens, "collection": hit.get("collection")}
     result = lib.answer(question, extra_context=action["detail"] or None, collection=collection)
+    text, evidence = format_result(result), evidence_reply(result)
+    remember_evidence(text, evidence)
     if key and result.get("status") == "answered":
-        cache.put_answer(key, {"text": format_result(result), "collection": result.get("collection")})
+        cache.put_answer(key, {"text": text, "evidence": evidence, "collection": result.get("collection")})
     tokens = result.get("tokens") or {}
-    return shown + format_result(result), {
+    return shown + text, {
         "status": result["status"], "tokens": (tokens.get("total") or 0) + condense_tokens,
         "input": tokens.get("input") or 0, "output": tokens.get("output") or 0,
         "condensed": bool(shown), "condense_tokens": condense_tokens, "collection": result.get("collection"),
@@ -613,8 +715,11 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
 
 
 def _answer_key(question: str, collection: str | None) -> str | None:
-    """The answer-cache key for this question (multi-user mode only; see src/cache.py)."""
-    if not MULTIUSER or _libraries is None:
+    """The answer-cache key for this question (see src/cache.py). Single-user mode: kept in this
+    process, for the library that is open now (a reload makes a new version)."""
+    if not MULTIUSER:
+        return cache.answer_key(question, collection, f"single:{_library_gen}")
+    if _libraries is None:
         return None
     user = current_user()
     return cache.answer_key(question, collection, _libraries.common_version(),
@@ -868,9 +973,11 @@ async def chat(request: Request):
             text, info = f"Something went wrong while searching: {type(err).__name__}: {err}", {"status": "error", "tokens": 0}
         finally:
             _queue.release()
+        seconds = round(time.time() - started, 2)
         log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
-             **({"user": user.key} if user else {}), "waited": waited,
-             "seconds": round(time.time() - started, 2)})
+             **({"user": user.key} if user else {}), "waited": waited, "seconds": seconds})
+        if SHOW_TIME and info.get("status") in TIMED:
+            text += "\n\n" + time_line(seconds, waited, info.get("cached"))
         return text, info
 
     if not stream:
@@ -895,10 +1002,19 @@ async def chat(request: Request):
     return StreamingResponse(events(), media_type="text/event-stream")
 
 
+def time_line(seconds: float, waited: float, cached: bool = False) -> str:
+    """'_Answered in 12.4 s (3.1 s waiting for a turn)_': from the question reaching this server to the answer."""
+    took = f"{seconds:.2f} s" if seconds < 1 else f"{seconds:.1f} s" if seconds < 60 else \
+        f"{int(seconds // 60)} min {int(seconds % 60)} s"
+    wait = f" ({waited:.1f} s waiting for a turn)" if waited >= 1 else ""
+    return f"_{'From saved answers' if cached else 'Answered'} in {took}{wait}_"
+
+
 @asynccontextmanager
 async def lifespan(app):
     global _queue
     _queue = fairqueue.FairQueue(concurrent_slots(), per_user=QUEUE_PER_USER)
+    summary.set_busy_check(lambda: _queue is not None and (_queue.busy > 0 or _queue.waiting() > 0))
     if MULTIUSER:
         if not API_KEY:
             raise SystemExit("RAG_MULTIUSER=1 needs RAG_API_KEY: the user headers are trusted only on calls "

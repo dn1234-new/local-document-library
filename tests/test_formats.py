@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory() as tmp:
     formats.CACHE = d / "converted-cache"
     docs, entry = loader.load_file(mobi)
     check("Kindle book with calibre: converted to EPUB and read", entry["error"] is None and len(docs) == 3
-          and docs[0].metadata["source"] == str(mobi) and any(formats.CACHE.glob("*.epub")), entry)
+          and docs[0].metadata["source"] == str(mobi) and any(formats.CACHE.glob("*/*.epub")), entry)
     fake.write_text("#!/bin/sh\necho 'This book is locked by DRM' >&2\nexit 1\n")
     shutil.rmtree(formats.CACHE)
     _, entry = loader.load_file(mobi)

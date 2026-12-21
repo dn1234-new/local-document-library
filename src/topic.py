@@ -21,7 +21,9 @@ import outline
 
 PASSAGE_WORDS = 3000   # how much of the chapter the writer reads
 MAX_PASSAGES = 16
-MAX_SENTENCES = 8      # a short explanation, not a summary of the whole chapter
+MAX_SENTENCES = 12     # an explanation, not a summary of the whole chapter (that is src/summary.py)
+EXPLAIN_NOTE = ("\nThis question asks how something works. Explain it so someone new to the topic can follow: "
+                "what it is, its main parts, and how they work together, step by step, in up to {n} sentences.")
 
 _LEAD = r"(?:a|an|the|our|your|this|that)\s+"
 PATTERNS = [
@@ -34,8 +36,34 @@ PATTERNS = [
                r"(?:\s+(?:works?|is\s+designed|is\s+built))?$", re.I),
     re.compile(rf"^what\s+is\s+the\s+(?:design|architecture)\s+of\s+(?:{_LEAD})?(?P<x>.+?)$", re.I),
 ]
+SUMMARY = re.compile(
+    rf"^(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:summari[sz]e|sum\s+up|give\s+(?:me\s+)?(?:a\s+)?(?:summary|overview)\s+of|"
+    rf"(?:a\s+)?(?:summary|overview)\s+of)\s+(?:{_LEAD})?(?:(?:chapter|section|part)\s+(?:on|about|called|titled|named)\s+|"
+    rf"(?:chapter|section|part)\s+(?=\d)|(?:chapter|section)\s*[:\-]\s*)?(?P<x>.+?)(?:\s+(?:chapter|section))?$", re.I)
+TRAILING = re.compile(r"\s*(?:,|;|\bsuch\s+that\b|\bso\s+that\b|\bin\s+(?:simple|plain|easy|detail)\b|\band\s+use\b|"
+                      r"\busing\b|\buse\b|\bwith\s+(?:a\s+)?(?:diagram|chart|picture)|\bfor\s+me\b|\bin\s+(?:this|the|my)\s+"
+                      r"(?:book|document|pdf|file)\b|\bso\s+i\b|\bthat\s+i\b).*$", re.I)
+DIAGRAM_WORDS = re.compile(r"\b(diagrams?|draw|drawing|flow\s*chart|chart|visual\w*|picture|sketch)\b", re.I)
 STOP = {"a", "an", "the", "of", "and", "or", "for", "to", "in", "on", "with", "system", "systems", "service",
         "services", "design", "designing", "chapter", "part", "how", "does", "work", "like", "s"}
+
+
+def wants_summary(question: str) -> str | None:
+    """What a "summarize the chapter on X" question names (X, or "2" for "chapter 2"), else None."""
+    q = " ".join(question.split()).strip(" ?.!")
+    m = SUMMARY.match(q)
+    if not m:
+        return None
+    x = TRAILING.sub("", m.group("x")).strip(" ,.")
+    if outline.DOC_REF.search(x) or re.fullmatch(r"(?:the\s+)?(?:whole|entire)\b.*", x, re.I):
+        return None   # the whole document: an outline answer (src/outline.py)
+    return None if not x or x.lower() in ("book", "document", "doc", "pdf", "file", "guide", "text", "paper", "report",
+                                          "the chapter", "chapter", "this", "it", "the book", "this book",
+                                          "the document", "this document") else x
+
+
+def wants_diagram(question: str) -> bool:
+    return bool(DIAGRAM_WORDS.search(question))
 
 
 def subject(question: str) -> str | None:
@@ -44,7 +72,8 @@ def subject(question: str) -> str | None:
     for p in PATTERNS:
         m = p.match(q)
         if m:
-            x = re.sub(r"\s+(?:in|from)\s+(?:this|the|my)\s+(?:book|document|pdf|file|chapter)$", "", m.group("x"), flags=re.I)
+            x = TRAILING.sub("", m.group("x"))
+            x = re.sub(r"\s+(?:in|from)\s+(?:this|the|my)\s+(?:book|document|pdf|file|chapter)$", "", x, flags=re.I)
             return x.strip(" ,") or None
     return None
 
@@ -56,7 +85,11 @@ def _words(text: str) -> list[str]:
 
 def _matches(x: str, title: str) -> bool:
     """The subject names this outline entry: every word of the subject is in the title, or the
-    title's own words (besides "chapter 3", "system", "design") are all in the subject."""
+    title's own words (besides "chapter 3", "system", "design") are all in the subject.
+    "2" or "chapter 2" names the entry titled "Chapter 2 ..."."""
+    num = re.fullmatch(r"(?:(?:chapter|part|section)\s*)?(\d{1,3})", x.strip(), re.I)
+    if num:
+        return bool(re.match(rf"\s*(?:chapter|part|section)?\s*{num.group(1)}\b", title, re.I))
     title = re.sub(r"(?i)^\s*(chapter|part)\s*\w{1,6}\b[\s:.\-–—]*", "", title)
     xs, ts = _words(x), _words(title)
     xk, tk = [w for w in xs if w not in STOP], [w for w in ts if w not in STOP and not w.isdigit()]
@@ -117,35 +150,66 @@ def passages(index, question: str, file: str, first: int, last: int | None) -> l
 
 
 def answer(index, question: str) -> dict | None:
-    """A checked answer from the matching chapter, in rag.answer_question's result shape, or None."""
-    import rag
+    """A checked answer from the matching chapter, or None to search as usual.
+    "Summarize the chapter on X": the chapter's summary (src/summary.py), answer_mode "summary".
+    "How does X work": an explanation from the chapter's closest passages, answer_mode "write"."""
     import tracer
+    x = wants_summary(question)
+    if x:
+        with tracer.span("topic", kind="summary", subject=x) as sp:
+            found = find_section(x, index)
+            sp["section"] = found and {"file": found[0], "title": found[1]["title"], "pages": [found[1]["page"], found[2]]}
+            if found:
+                return _summary_answer(index, question, *found)
+        return None
     x = subject(question)
     if not x:
         return None
-    with tracer.span("topic", subject=x) as sp:
+    with tracer.span("topic", kind="explain", subject=x) as sp:
         found = find_section(x, index)
         sp["section"] = found and {"file": found[0], "title": found[1]["title"], "pages": [found[1]["page"], found[2]]}
         if not found:
             return None
-        file, item, last = found
-        shortlist = passages(index, question, file, item["page"], last)
-        sp["passages"] = len(shortlist)
-        if not shortlist:
-            return None
-        written = rag.write_answer(question, shortlist, max_sentences=MAX_SENTENCES)
-        sp["kept"], sp["dropped"] = len(written["kept"]), len(written["dropped"])
-        if written["none"] or not written["kept"]:
-            return None
+        return _explain(index, question, *found, sp)
+
+
+def _summary_answer(index, question: str, file: str, item: dict, last: int | None) -> dict | None:
+    import summary
+    record = summary.write_summary(index, file, item, last)
+    if not record:
+        return None
+    code = summary.with_diagram(index, file, item, last, record) if wants_diagram(question) else None
+    a, b = record["pages"]
+    return {"status": "answered", "answer_mode": "summary", "answer": summary.render(record, code, wants_diagram(question)),
+            "sources": f"{file}, pages {a}-{b}", "evidence_text": summary.evidence_text(record), "evidence": [],
+            "topic": {"file": file, "section": item["title"], "pages": [a, b]}, "rewrites": 0, "trace": [],
+            "flagged": [], "cited_invalid": [], "cited_valid": []}
+
+
+def _explain(index, question: str, file: str, item: dict, last: int | None, sp: dict) -> dict | None:
+    import rag
+    import summary
+    shortlist = passages(index, question, file, item["page"], last)
+    sp["passages"] = len(shortlist)
+    if not shortlist:
+        return None
+    written = rag.write_answer(question, shortlist, extra=EXPLAIN_NOTE.format(n=MAX_SENTENCES), max_sentences=MAX_SENTENCES)
+    sp["kept"], sp["dropped"] = len(written["kept"]), len(written["dropped"])
+    if written["none"] or not written["kept"]:
+        return None
     used = written["used"]
     evidence = []
     for u in used:
         e = rag._evidence(index, u)
         q = e["quote"]
         evidence.append({**e, "quote": q if len(q) <= 300 else q[:300].rsplit(" ", 1)[0] + " ...", "cited": True})
-    return {"status": "answered", "answer_mode": "write", "answer": " ".join(k["text"] for k in written["kept"]),
-            "evidence": evidence, "written": {"kept": written["kept"], "dropped": written["dropped"]},
-            "topic": {"file": file, "section": item["title"], "pages": [item["page"], last]},
-            "polarity_differs": False, "partial": False, "rewrites": 0, "trace": [], "flagged": [],
-            "context_ids": [index.ids[u["chunk"]] for u in shortlist], "cited_invalid": [],
-            "cited_valid": [f"E{i + 1}" for i in range(len(used))]}
+    result = {"status": "answered", "answer_mode": "write", "answer": " ".join(k["text"] for k in written["kept"]),
+              "evidence": evidence, "written": {"kept": written["kept"], "dropped": written["dropped"]},
+              "topic": {"file": file, "section": item["title"], "pages": [item["page"], last]},
+              "polarity_differs": False, "partial": False, "rewrites": 0, "trace": [], "flagged": [],
+              "context_ids": [index.ids[u["chunk"]] for u in shortlist], "cited_invalid": [],
+              "cited_valid": [f"E{i + 1}" for i in range(len(used))]}
+    if wants_diagram(question):
+        result["diagram"] = summary.diagram(item["title"], [k["text"] for k in written["kept"]] +
+                                            [u["text"][:300] for u in used]) or ""
+    return result

@@ -286,17 +286,23 @@ def ebook_convert() -> str | None:
         (str(p) for p in [Path("/Applications/calibre.app/Contents/MacOS/ebook-convert")] if p.exists()), None)
 
 
+def converted_dir(folder) -> Path:
+    """Where converted copies of one document folder's books are kept (deleted with its user)."""
+    return CACHE / hashlib.sha256(str(Path(folder).resolve()).encode("utf-8")).hexdigest()[:16]
+
+
 def kindle_as_epub(path: Path) -> Path:
-    """A Kindle book converted to EPUB once (kept by content hash in index_store/converted/)."""
+    """A Kindle book converted to EPUB once (kept by content hash in index_store/converted/<folder>/)."""
     tool = ebook_convert()
     if not tool:
         raise ValueError("Kindle books are read by converting them with calibre, which is not installed "
                          "(macOS: brew install --cask calibre)")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
-    out = CACHE / f"{digest}.epub"
+    home = converted_dir(path.parent)
+    out = home / f"{digest}.epub"
     if not out.exists():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        tmp = CACHE / f"{digest}.tmp.epub"
+        home.mkdir(parents=True, exist_ok=True)
+        tmp = home / f"{digest}.tmp.epub"
         run = subprocess.run([tool, str(path), str(tmp)], capture_output=True, text=True, timeout=900)
         if run.returncode != 0 or not tmp.exists():
             why = (run.stderr or run.stdout).strip().splitlines()[-1:] or ["conversion failed"]
