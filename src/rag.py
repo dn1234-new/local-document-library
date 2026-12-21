@@ -62,7 +62,7 @@ from ingest import chunk_vectors, open_default_store, sync
 from langchain_core.documents import Document
 from picker import CONTEXT_CHARS, candidate_units, check, configure, is_negated, is_table_row, needs_clarification
 from retriever import search
-from headers import repeated_lines, trim_headers
+from headers import is_header, page_headers, repeated_lines, trim_headers
 from rank_bm25 import BM25Okapi
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -402,6 +402,8 @@ def score_units(index: Index, question: str, chunk_ids: list[int]) -> list[dict]
     for u, s in zip(units, scores):
         u["score"] = round(float(s), 4)
         u["rejected"] = check(question, u["text"], index.chunks[u["chunk"]].metadata.get("source_file"))
+        if is_header(u["text"], _page_headers(index, index.chunks[u["chunk"]].metadata.get("source_file"))):
+            u["rejected"].append("a page header or footer")
         if talks_to_ai(u["text"]):
             u["rejected"].append("addressed to an AI, not the reader (possible prompt injection)")
             u["injection"] = True
@@ -554,14 +556,15 @@ def ask_grader(document: str, claim: str) -> bool | None:
     return str(reply.content).strip().lower().startswith("yes")
 
 
-def write_answer(question: str, shortlist: list[dict], extra: str = "") -> dict:
+def write_answer(question: str, shortlist: list[dict], extra: str = "", max_sentences: int | None = None) -> dict:
     """The model writes a short answer from the shortlist, citing passages by number; each sentence
     is kept only if the passages it cites support it. Returns
     {"none": bool, "kept": [{text, cites}], "dropped": [{text, cites, why}], "used": [units]}.
     "none" means the model said no passage answers; empty "kept" (with none False) means fall back."""
+    n = max_sentences or WRITE_MAX_SENTENCES
     options = "\n\n".join(f"[{i + 1}] {u['text']}" for i, u in enumerate(shortlist))
     with tracer.span("write", options=len(shortlist)) as sp:
-        reply = ask(WRITE_PROMPT.format(question=question, options=options, n=WRITE_MAX_SENTENCES) + extra,
+        reply = ask(WRITE_PROMPT.format(question=question, options=options, n=n) + extra,
                     stage="write")
         sp["reply"] = reply[:200]
     got = parse(reply)
@@ -572,9 +575,9 @@ def write_answer(question: str, shortlist: list[dict], extra: str = "") -> dict:
            "irrelevant": irrelevant}
     if not isinstance(raw, list) or irrelevant:
         return out
-    with tracer.span("support", sentences=len(raw[:WRITE_MAX_SENTENCES])) as sp:
+    with tracer.span("support", sentences=len(raw[:n])) as sp:
         found = []   # [text, cites, why]; the model check runs only where the cheap checks pass
-        for item in raw[:WRITE_MAX_SENTENCES]:
+        for item in raw[:n]:
             if not isinstance(item, dict):
                 continue
             text = _CITE_MARK.sub("", str(item.get("text", ""))).strip()
@@ -638,6 +641,18 @@ def _repeated_lines(index: Index, file: str | None) -> set[str]:
             if c.metadata.get("source_file") == file and c.metadata.get("page") is not None:
                 pages.setdefault(int(c.metadata["page"]), set()).update(c.page_content.splitlines())
         cache[file] = repeated_lines({p: "\n".join(lines) for p, lines in pages.items()}) if len(pages) >= 3 else set()
+    return cache[file]
+
+
+def _page_headers(index, file: str | None) -> set[str]:
+    """Header and footer lines of one file (headers.page_headers), worked out once per index."""
+    cache = index.__dict__.setdefault("_headers", {})
+    if file not in cache:
+        pages: dict[int, set[str]] = {}
+        for c in getattr(index, "chunks", []):
+            if c.metadata.get("source_file") == file and str(c.metadata.get("page", "")).isdigit():
+                pages.setdefault(int(c.metadata["page"]), set()).update(c.page_content.splitlines())
+        cache[file] = page_headers({p: "\n".join(lines) for p, lines in pages.items()}) if len(pages) >= 3 else set()
     return cache[file]
 
 

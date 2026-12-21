@@ -33,6 +33,7 @@ import numpy as np
 import meter
 import outline
 import rag
+import topic
 import tracer
 from config import ROUTE_MARGIN
 from loader import SUPPORTED
@@ -153,7 +154,14 @@ class Library:
                 sp["how"], sp["collection"] = r["how"], r["collection"]
             name = r["collection"]
             index = self.all_index if name == ALL else self.indexes[name]
-            result = rag.answer_question(index, r["question"], extra_context=r["extra_context"])
+            result = None
+            if OVERVIEW and not r["extra_context"]:
+                meter.reset()   # "how does X work" where X names a chapter: answered from that chapter
+                result = topic.answer(index, r["question"])
+                if result:
+                    result["tokens"] = meter.snapshot()
+            if result is None:
+                result = rag.answer_question(index, r["question"], extra_context=r["extra_context"])
         except Exception as exc:
             tracer.finish(error=exc)
             raise

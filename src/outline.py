@@ -88,11 +88,11 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
 
-def _locate(items: list[dict], pages: dict[int, str]) -> None:
+def _locate(items: list[dict], pages: dict[int, str], after: int = -1) -> None:
     """Turn printed page numbers into the document's own pages. Printed numbers often differ from
     the PDF's by a fixed amount (cover and front pages): the offset that puts the most titles at the
     start of a line on their page is taken, when at least two (or the only one) agree."""
-    starts = {p: [_norm(x) for x in t.splitlines() if x.strip()] for p, t in pages.items()}
+    starts = {p: [_norm(x) for x in t.splitlines() if x.strip()] for p, t in pages.items() if p > after}   # not the contents page itself
 
     def on(title: str, p: int) -> bool:   # the title, or the title without its "Chapter 3", opens a line
         wants = {_norm(title), _norm(re.sub(r"(?i)^\s*(chapter|part)\s*\w{1,6}\b[\s:.\-–—]*", "", title))}
@@ -227,7 +227,7 @@ def outline(index, file: str) -> dict:
         items, last = _contents_page(pages)
         how = "contents page"
         if items:
-            _locate(items, pages)
+            _locate(items, pages, last)
             for it in items:   # an entry printed without a page number: the first page that opens with it
                 if not it.get("page"):
                     want = _norm(it["title"])
