@@ -727,6 +727,42 @@ async def process(request: Request):
                          "metadata": {"source": name}})
 
 
+async def forget_user(request: Request):
+    """POST /v1/library/forget-user: a user was deleted in Open WebUI (scripts/openwebui_user_events.py).
+    {"user_id": id}: permanently delete that user's documents, index, study guides, research runs and
+    cached answers. {"keep_user_ids": [...], "total": n}: the start-up check (scripts/webui_functions.py)
+    with every user Open WebUI has; folders of anyone else are deleted. Only with the API key."""
+    if unauthorized(request):
+        return JSONResponse({"error": {"message": "invalid API key"}}, status_code=401)
+    if not MULTIUSER:
+        return JSONResponse({"error": {"message": "multi-user mode only"}}, status_code=404)
+    try:
+        body = await request.json()
+        if "user_id" in body:
+            keys = [tenancy.User(str(body["user_id"])).key]
+        else:
+            keep = [str(i) for i in body["keep_user_ids"]]
+            if not keep or len(keep) != int(body["total"]):
+                return JSONResponse({"error": {"message": "incomplete user list: nothing deleted"}}, status_code=400)
+            known = {tenancy.User(i).key for i in keep}
+            keys = [k for k in tenancy.user_keys() if k not in known]
+    except (KeyError, TypeError, ValueError):
+        return JSONResponse({"error": {"message": "body must be {\"user_id\"} or {\"keep_user_ids\", \"total\"}"}},
+                            status_code=400)
+    deleted = {}
+    for key in keys:
+        if _libraries is not None:
+            _libraries.forget(key)
+        _recent_uploads.pop(key, None)
+        for cid in [c for c, v in _pending.items() if len(v) > 2 and v[2] == key]:
+            _pending.pop(cid, None)
+        gone = await run_in_threadpool(tenancy.forget_user, key)
+        if gone:
+            deleted[key] = gone
+            print(f"[server] deleted user {key}: {', '.join(gone)}", file=sys.stderr, flush=True)
+    return JSONResponse({"deleted": deleted})
+
+
 # ---------- HTTP ----------
 
 def refused(method: str, headers: dict[str, str]) -> tuple[int, str] | None:
@@ -888,7 +924,8 @@ async def dashboard(request: Request):
 
 
 app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"]), Route("/v1/library/upload", upload, methods=["POST"]),
-                         Route("/v1/library/process", process, methods=["PUT"])],
+                         Route("/v1/library/process", process, methods=["PUT"]),
+                         Route("/v1/library/forget-user", forget_user, methods=["POST"])],
                 lifespan=lifespan, middleware=[Middleware(LocalOnly)])
 
 if __name__ == "__main__":

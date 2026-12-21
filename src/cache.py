@@ -132,7 +132,24 @@ def answer_key(question: str, collection: str | None, common_version: str,
     q = " ".join(question.lower().split())
     scope = "common" if private_version is None else f"user:{user_key}:{private_version}"
     raw = json.dumps([q, collection or "", common_version, scope])
-    return f"{PREFIX}answer:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+    own = "" if private_version is None else f"user:{user_key}:"   # so forget_user can find them
+    return f"{PREFIX}answer:{own}{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+
+
+def forget_user(user_key: str) -> int:
+    """Delete the cached answers made from this user's own documents. Returns how many."""
+    c = client()
+    pattern = f"{PREFIX}answer:user:{user_key}:"
+    if isinstance(c, _Memory):
+        with c._lock:
+            gone = [k for k in c._data if k.startswith(pattern)]
+            for k in gone:
+                del c._data[k]
+        return len(gone)
+    gone = list(_safe(lambda: list(c.scan_iter(match=pattern + "*", count=500))) or [])
+    if gone:
+        _safe(lambda: c.delete(*gone))
+    return len(gone)
 
 
 def get_answer(key: str) -> dict | None:

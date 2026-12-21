@@ -300,6 +300,41 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
       check("Open WebUI's attached-file list is not part of the question",
             server.text_of(tagged) == "What is the owl code?", server.text_of(tagged))
       check("attach-time upload is found by the next question", "7731" in t["choices"][0]["message"]["content"], t["choices"][0]["message"]["content"][:300])
+      # a user deleted in Open WebUI (scripts/openwebui_user_events.py, scripts/webui_functions.py)
+      from config import STORE_DIR
+      from library import store_name
+      ask_l = {"model": "document-search", "messages": [{"role": "user", "content": "What is the owl code?"}]}
+      http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": L.id}, json=ask_l)
+      lfolder = tenancy.user_dir(L)
+      stores = list(STORE_DIR.glob(f"*/*/collections/{store_name(lfolder)}"))
+      cached = [k for k in cache.client()._data if k.startswith(f"{cache.PREFIX}answer:user:{L.key}:")] \
+          if hasattr(cache.client(), "_data") else ["n/a"]
+      check("before: the user has a folder and a cached answer", lfolder.exists() and cached, (lfolder.exists(), cached))
+      r = http.post("/v1/library/forget-user", headers={"x-openwebui-user-id": L.id}, json={"user_id": L.id})
+      check("deleting needs the key", r.status_code == 401 and lfolder.exists(), r.status_code)
+      r = http.post("/v1/library/forget-user", headers=auth, json={"user_id": L.id})
+      check("a deleted user's documents, index and cached answers are gone", r.status_code == 200
+            and not lfolder.exists() and not any(p.exists() for p in stores)
+            and not any(k.startswith(f"{cache.PREFIX}answer:user:{L.key}:") for k in getattr(cache.client(), "_data", {}))
+            and L.key in r.json()["deleted"], r.text)
+      t = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": L.id}, json=ask_l).json()
+      check("a new account with the same id starts empty", "7731" not in t["choices"][0]["message"]["content"])
+      still = tenancy.user_dir(U).exists()
+      r = http.post("/v1/library/forget-user", headers=auth, json={"keep_user_ids": [U.id], "total": 2})
+      check("start-up check with an incomplete user list deletes nothing", r.status_code == 400
+            and tenancy.user_dir(U).exists() == still, r.text)
+      V = tenancy.User("gone-id")
+      put(V.id, "v.txt", b"The vole code is 99.")
+      wait_indexed(V)
+      real_keys = tenancy.user_keys
+      tenancy.user_keys = lambda root=None: [U.key, V.key]   # only these two folders take part here
+      try:
+          r = http.post("/v1/library/forget-user", headers=auth, json={"keep_user_ids": [U.id, "owner-id"], "total": 2})
+      finally:
+          tenancy.user_keys = real_keys
+      gone = list(r.json().get("deleted", {}))
+      check("start-up check deletes only users Open WebUI no longer has", r.status_code == 200
+            and gone == [V.key] and tenancy.user_dir(U).exists() and not tenancy.user_dir(V).exists(), r.text)
       models = [m["id"] for m in http.get("/v1/models", headers=auth).json()["data"]]
       check("model list names no private collection", tenancy.PRIVATE not in " ".join(models), models)
 

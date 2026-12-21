@@ -191,6 +191,12 @@ class Libraries:
             return None
         return hashlib.sha1(repr(documents_key(str(folder))).encode()).hexdigest()[:16]
 
+    def forget(self, key: str) -> None:
+        """Drop a deleted user's open library (see forget_user)."""
+        with self._lock:
+            self._users.pop(key, None)
+            self._user_locks.pop(key, None)
+
     def for_user(self, user: User):
         """The library this user searches: the common collections, plus "my-documents" if they have any.
         Reading a user's new files holds only that user's lock, so other users are not kept waiting."""
@@ -248,6 +254,44 @@ def open_locked(folder: str, store_name: str | None = None):
     import rag
     with locks.index_lock(store_name or Path(folder).name):
         return rag.open_collection(folder, store_name=store_name)
+
+
+# ---------- a deleted user (Open WebUI's user.deleted event) ----------
+
+KEY_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+def forget_user(key: str, root: Path | None = None) -> list[str]:
+    """Delete everything kept for one user: their documents, the index made from them, their study
+    guides and research runs, cached answers and indexing status. Permanent. Waits for an indexing job
+    on their folder to finish first. Returns what was deleted (for the log)."""
+    import shutil
+    import cache
+    import locks
+    from config import STORE_DIR
+    from library import store_name
+    if not KEY_RE.match(key or ""):
+        raise ValueError("not a user key")
+    folder = Path(root or LIBRARY_DIR) / "users" / key
+    name = store_name(folder)
+    gone = []
+    with locks.index_lock(name):
+        for d in [folder, *Path(STORE_DIR).glob(f"*/*/collections/{name}"),
+                  STUDY_DIR / "users" / key, RESEARCH_DIR / "users" / key]:
+            if d.exists():
+                shutil.rmtree(d)
+                gone.append(str(d.relative_to(ROOT)) if d.is_relative_to(ROOT) else str(d))
+    cache.client().delete(INDEXING_KEY + key)
+    n = cache.forget_user(key)
+    if n:
+        gone.append(f"{n} cached answer(s)")
+    return gone
+
+
+def user_keys(root: Path | None = None) -> list[str]:
+    """Keys of every user folder."""
+    users = Path(root or LIBRARY_DIR) / "users"
+    return sorted(d.name for d in users.iterdir() if d.is_dir() and KEY_RE.match(d.name)) if users.is_dir() else []
 
 
 # ---------- indexing in the background (phase 2d) ----------

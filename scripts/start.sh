@@ -213,9 +213,9 @@ if [ "$WITH_WEBUI" = 1 ]; then
   PIDS+=($!)
   echo "$!" >> "$STATE/pids"
   wait_for "http://127.0.0.1:$WEBUI_PORT/health" 300 "Open WebUI" "$STATE/webui.log"
-  if [ "${RAG_MULTIUSER:-0}" = 1 ]; then   # file uploads from the chat window (multi-user mode)
-    .webui/bin/python -I scripts/webui_functions.py "http://127.0.0.1:$WEBUI_PORT" "$STATE" \
-      || echo "Warning: the upload filter could not be installed; attached files will not be added."
+  if [ "${RAG_MULTIUSER:-0}" = 1 ]; then   # uploads from the chat; deleted users' documents (multi-user mode)
+    .webui/bin/python -I scripts/webui_functions.py "http://127.0.0.1:$WEBUI_PORT" "$STATE" "http://127.0.0.1:$RAG_PORT/v1" \
+      || echo "Warning: the Open WebUI functions could not be installed; attached files will not be added and deleted users' documents not removed."
   fi
   URL="http://127.0.0.1:$WEBUI_PORT"
   if [ "$(uname -s)" = Darwin ]; then open "$URL"; elif command -v xdg-open >/dev/null; then xdg-open "$URL" >/dev/null 2>&1 || true; fi
