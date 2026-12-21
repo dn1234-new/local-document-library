@@ -85,6 +85,8 @@ def _where(e: dict) -> dict:
         out["url"], out["fetched"] = e["url"], e.get("fetched")
     if e.get("page"):
         out["page"] = e["page"]
+    if e.get("where"):   # "chapter 3: ...", "slide 5" (src/formats.py)
+        out["where"] = e["where"]
     return out
 
 

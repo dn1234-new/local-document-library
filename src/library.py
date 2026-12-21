@@ -264,7 +264,7 @@ def documents_key(root: str) -> tuple:
 def open_library(root: str) -> Library:
     folders = collection_folders(root)
     if not folders:
-        raise ValueError(f"No readable documents (PDF, TXT, MD, DOCX) found in {root} or its sub-folders")
+        raise ValueError(f"No readable documents (PDF, Word, EPUB, HTML, CSV, text and more; see src/formats.py) found in {root} or its sub-folders")
     indexes = {}
     for name, folder in folders.items():
         print(f"[library] collection {name}: {folder}", file=sys.stderr, flush=True)

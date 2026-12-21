@@ -191,7 +191,7 @@ def _add_quotes(state: dict, question: str, found: list[dict]) -> list[str]:
             continue
         q = by_text.get(_norm(text))
         if q is None:
-            q = {"id": f"Q{len(state['quotes']) + 1}", "quote": text, "file": e.get("file"), "page": e.get("page"),
+            q = {"id": f"Q{len(state['quotes']) + 1}", "quote": text, "file": e.get("file"), "page": e.get("page"), "where": e.get("where"),
                  **({"url": e["url"], "fetched": e.get("fetched")} if e.get("url") else {}), "for": []}
             state["quotes"].append(q)
             by_text[_norm(text)] = q
@@ -204,6 +204,8 @@ def _add_quotes(state: dict, question: str, found: list[dict]) -> list[str]:
 def _where(q: dict) -> str:
     if q.get("url"):
         return f"web page {q['url']}" + (f", fetched {q['fetched']}" if q.get("fetched") else "")
+    if q.get("where"):
+        return f"{q.get('file')}, {q['where']}"
     return f"{q.get('file')}" + (f", page {q['page']}" if q.get("page") else "")
 
 

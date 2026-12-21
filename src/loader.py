@@ -1,4 +1,4 @@
-"""Step 1: load documents (PDF, TXT, MD, DOCX) with OCR fallback for scanned PDFs."""
+"""Step 1: load documents (PDF, TXT, MD, DOCX, and the types in src/formats.py) with OCR fallback for scanned PDFs."""
 import os
 import re
 import sys
@@ -13,9 +13,10 @@ from langchain_community.document_loaders import (
 )
 
 from config import PDF_TEXT, TABLES
+import formats
 import workers
 
-SUPPORTED = {".pdf", ".txt", ".md", ".docx"}
+SUPPORTED = {".pdf", ".txt", ".md", ".docx"} | formats.SUPPORTED   # more types: src/formats.py
 MIN_CHARS_PER_PAGE = 50  # pages with less text than this are treated as scanned
 
 
@@ -171,6 +172,8 @@ def _load_other(path: Path) -> list[Document]:
         return TextLoader(str(path), encoding="utf-8").load()
     if suffix == ".docx":
         return Docx2txtLoader(str(path)).load()
+    if suffix in formats.SUPPORTED:
+        return formats.load(path)
     raise ValueError(f"Unsupported file type: {path}")
 
 

@@ -319,7 +319,7 @@ def open_collection(data_dir: str, store_name: str | None = None) -> "Index":
         _warn(report)
         chunks = chunk_documents(docs)
         if not chunks:
-            raise ValueError(f"No readable documents (PDF, TXT, MD, DOCX) found in {data_dir}")
+            raise ValueError(f"No readable documents (PDF, Word, EPUB, HTML, CSV, text and more; see src/formats.py) found in {data_dir}")
         return Index(chunks, settings)
     result = sync(store, data_dir)
     _warn(result["report"])
@@ -328,7 +328,7 @@ def open_collection(data_dir: str, store_name: str | None = None) -> "Index":
               f"{len(result['removed'])} removed, {result['unchanged']} unchanged.", file=sys.stderr)
     rows = store.all_rows()
     if not rows:
-        raise ValueError(f"No readable documents (PDF, TXT, MD, DOCX) found in {data_dir}")
+        raise ValueError(f"No readable documents (PDF, Word, EPUB, HTML, CSV, text and more; see src/formats.py) found in {data_dir}")
     chunks = [Document(page_content=r["text"], metadata=r["meta"]) for r in rows]
     vectors = np.stack([np.asarray(r["vector"], dtype=np.float32) for r in rows])
     index = Index(chunks, settings, vectors=vectors, store=store, store_ids=[r["id"] for r in rows])
@@ -354,6 +354,7 @@ def _source_info(index: Index, idx: int) -> dict:
         "chunk_id": index.ids[idx],
         "file": meta.get("source_file"),
         "page": int(meta["page"]) + 1 if meta.get("page") is not None else None,
+        **({"where": meta["where"]} if meta.get("where") else {}),   # "chapter 3: ...", "slide 5" (src/formats.py)
         **({"url": meta["url"], "fetched": meta.get("fetched")} if meta.get("url") else {}),
     }
 

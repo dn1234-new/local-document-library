@@ -21,7 +21,7 @@ from rag import ask, parse  # noqa: E402
 def where(e):
     if e.get("url"):   # a saved web page (src/webimport.py)
         return f"{e['file']} ({e['url']}, fetched {e.get('fetched')})"
-    page = f", page {e['page']}" if e.get("page") else ""
+    page = f", {e['where']}" if e.get("where") else (f", page {e['page']}" if e.get("page") else "")
     return f"{e['file']}{page}"
 
 

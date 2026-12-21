@@ -175,8 +175,7 @@ def status_note() -> str:
     skipped = ""
     if _status.get("skipped"):
         names, _status["skipped"] = _status["skipped"], None
-        skipped = (f"_Not indexed: {', '.join(names)} (file type not supported; use PDF, Word .docx, "
-                   f"text or Markdown)._\n\n")
+        skipped = (f"_Not indexed: {', '.join(names)} (file type not supported; see the README for the types read)._\n\n")
     return skipped + _indexing_note()
 
 
@@ -331,6 +330,8 @@ def interpret(messages: list[dict]) -> dict:
 def where(e: dict) -> str:
     if e.get("url"):   # a saved web page (src/webimport.py)
         return f"{e['file']} ({e['url']}, fetched {e.get('fetched')})"
+    if e.get("where"):   # "chapter 3: ...", "slide 5", "rows 41-80" (src/formats.py)
+        return f"{e['file']}, {e['where']}"
     return f"{e['file']}, page {e['page']}" if e.get("page") else e["file"]
 
 
@@ -522,7 +523,7 @@ def library_reply(kind: str) -> str:
         lines += [f"- {f}" for f in sorted(files)]
     skipped = unsupported_files()
     if skipped:
-        lines += ["", "Not searchable (file type not supported; use PDF, Word .docx, text or Markdown):"]
+        lines += ["", "Not searchable (file type not supported; see the README for the types read):"]
         lines += [f"- {f}" for f in skipped]
     return "\n".join(lines).strip() + f"\n\n_{total} searchable file(s). Folder: {DATA_DIR.name}/_"
 

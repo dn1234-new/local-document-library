@@ -113,6 +113,14 @@ def _locate(items: list[dict], pages: dict[int, str]) -> None:
 
 
 def _bookmarks(path: Path) -> list[dict]:
+    """The document's own contents: PDF bookmarks, or an EPUB's (or converted Kindle book's) table of contents."""
+    import formats
+    if path.suffix.lower() in formats.EPUB | formats.KINDLE and path.exists():
+        try:
+            book = path if path.suffix.lower() in formats.EPUB else formats.kindle_as_epub(path)
+            return formats.epub_toc(book)[:MAX_ITEMS]
+        except ValueError:
+            return []
     if path.suffix.lower() != ".pdf" or not path.exists():
         return []
     try:
@@ -290,7 +298,7 @@ def render(o: dict, limit: int = 40) -> str:
         depth -= 1
     lines = []
     for it in [it for it in o["items"] if (it.get("level") or 1) <= depth][:limit]:
-        where = f" (page {it['page']})" if it.get("page") else (
+        where = f" ({it['where']})" if it.get("where") else f" (page {it['page']})" if it.get("page") else (
             f" (printed page {it['printed_page']})" if it.get("printed_page") else "")
         lines.append(("  " * (max(1, it.get("level") or 1) - 1)) + f"- {it['title']}{where}")
     return "\n".join(lines)

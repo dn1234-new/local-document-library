@@ -595,6 +595,8 @@ You have {left} tool call(s) left."""
 def _where(e: dict) -> str:
     if e.get("url"):
         return f"{e['file']} ({e['url']}{', fetched ' + e['fetched'] if e.get('fetched') else ''})"
+    if e.get("where"):
+        return f"{e['file']}, {e['where']}"
     return f"{e['file']}, page {e['page']}" if e.get("page") else str(e.get("file"))
 
 
