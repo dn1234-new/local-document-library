@@ -126,6 +126,17 @@ with tempfile.TemporaryDirectory() as tmp:
           and "study_bookmarked.pdf" in r["answer"], r["answer"])
     r = lib2.overview("list the contents of the notes", "contents")   # nothing named, still asks
     check("the asking reply never invents a document", r["status"] == "clarify")
+    only = library.Library({"irs": index_of(p501)})
+    r = only.overview("List the table of contents of ‘system design interview’ book/pdf", "contents")
+    check("a named book the asker cannot search: says so, no other book's contents", r["status"] == "unsure"
+          and "system design interview" in r["answer"] and "Contents of" not in r["answer"], r["answer"][:150])
+    r = only.overview("What architectures does this book describe i.e. the book by Alex Xu", "summary")
+    check("an author the document never mentions: says so", r["status"] == "unsure" and "Alex Xu" in r["answer"], r["answer"][:150])
+    check("no name given: the only document is used", "Contents of p501.pdf" in
+          only.overview("List the table of contents", "contents")["answer"])
+    named = library.Library({"irs": index_of(p501), library.PRIVATE: Ix(mine)})
+    r = named.overview("List the table of contents of 'Google Maps' book", "contents")
+    check("a name found in the user's own book is accepted", "Contents of book.pdf" in r["answer"], r["answer"][:150])
     lib3 = library.Library({"notes": Ix(plain)})
     r = lib3.overview("table of contents", "contents")
     check("no outline: says so instead of guessing", r["status"] == "unsure" and "could not find" in r["answer"])

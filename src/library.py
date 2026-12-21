@@ -174,6 +174,13 @@ class Library:
             return {**base, "status": "clarify", "collection": ALL, "tokens": meter.snapshot(),
                     "answer": f"Which document do you mean? Name it in your question:\n\n{shown}"}
         name, file = picked
+        missing = outline.missing_name(question, indexes[name], file)
+        if missing:
+            names = ", ".join(f for _, f in outline.files_in(indexes)[:20])
+            return {**base, "status": "unsure", "collection": name, "tokens": meter.snapshot(),
+                    "answer": f"I cannot find “{missing}” in the documents you can search ({names}). "
+                              "If it is someone else's private document, only they can ask about it; "
+                              "add your own copy to ask about it here."}
         o = outline.outline(indexes[name], file)
         if not o["items"]:
             if kind == "summary":

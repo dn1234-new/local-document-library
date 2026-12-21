@@ -266,6 +266,23 @@ def pick_document(question: str, indexes: dict, private: str | None = None) -> t
     return files
 
 
+QUOTED = re.compile(r"[‘'\"“]([^’'\"”]{3,80})[’'\"”]")
+PROPER = re.compile(r"(?<![.?!]\s)(?<!^)\b([A-Z][\w’'-]+(?:\s+(?:of|the|and|for|in|to|[A-Z][\w’'-]+))*\s+[A-Z][\w’'-]+)")
+
+
+def missing_name(question: str, index, file: str) -> str | None:
+    """A title or name the question gives ("the 'System Design Interview' book", "by Alex Xu") that
+    appears neither in this document's file name nor in its text, or None. Then the question is about
+    a document the asker cannot search, and the outline of this one would be the wrong answer."""
+    text = _norm(Path(file).stem + " " + " ".join(c.page_content for c in index.chunks
+                                                   if c.metadata.get("source_file") == file))
+    for name in QUOTED.findall(question) + PROPER.findall(question):
+        words = [w for w in _norm(name).split() if w not in {"the", "of", "and", "for", "in", "to", "a"}]
+        if words and not all(re.search(rf"\b{re.escape(w)}\b", text) for w in words):
+            return name.strip()
+    return None
+
+
 def render(o: dict, limit: int = 40) -> str:
     """The outline as a Markdown list: the deepest levels that fit in `limit` lines."""
     depth = max([it.get("level") or 1 for it in o["items"]] or [1])
