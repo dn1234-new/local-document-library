@@ -34,7 +34,7 @@ PART_WORDS = 1800       # one notes call reads this much of the chapter
 NOTES_PER_PART = 10
 SUMMARY_SENTENCES = (12, 20)
 PRESUMMARIZE = os.environ.get("RAG_PRESUMMARIZE", "1") != "0"
-MAX_DIAGRAM_LINES = 60
+MAX_DIAGRAM_LINES = 80
 
 NOTES_PROMPT = """Part {part} of the chapter "{title}" (pages {pages}):
 
@@ -221,15 +221,40 @@ def diagram(title: str, notes: list[str]) -> str | None:
     import rag
     if not notes:
         return None
+    import tracer
     listing = "\n".join(f"- {n}" for n in notes[:60])
-    reply = rag.ask(DIAGRAM_PROMPT.format(title=title, notes=listing, rule=rag.DATA_RULE), stage="write")
-    return clean_diagram(reply)
+    prompt = DIAGRAM_PROMPT.format(title=title, notes=listing, rule=rag.DATA_RULE)
+    with tracer.span("diagram") as sp:
+        for attempt in range(2):   # one more try when the reply is not usable Mermaid code
+            reply = rag.ask(prompt if attempt == 0 else prompt + RETRY_NOTE, stage="write")
+            code = clean_diagram(reply)
+            sp[f"reply{attempt + 1}"] = str(reply)[:300]
+            if code:
+                sp["ok"] = True
+                return code
+        sp["ok"] = False
+    return None
+
+
+RETRY_NOTE = ('\nYour last reply could not be used. Reply with Mermaid code only: the first line must be '
+              '"flowchart TD", then one arrow per line, such as A["Client"] --> B["Server"].')
 
 
 def clean_diagram(reply: str) -> str | None:
-    text = re.sub(r"^\s*```(?:mermaid)?\s*|\s*```\s*$", "", str(reply or "").strip())
+    """The Mermaid code in a model's reply: a ```mermaid block, else the lines from the first
+    "flowchart"/"graph" line on. None when there is none, or it is too long or has links."""
+    raw = str(reply or "")
+    block = re.search(r"```(?:mermaid)?[^\n]*\n(.*?)```", raw, re.S)
+    text = block.group(1) if block else raw
     lines = [ln.rstrip() for ln in text.replace("<", " ").replace(">>", ">").splitlines() if ln.strip()]
-    if not lines or not DIAGRAM_START.match(lines[0].strip()) or len(lines) < 2 or len(lines) > MAX_DIAGRAM_LINES:
+    start = next((i for i, ln in enumerate(lines) if DIAGRAM_START.match(ln.strip())), None)
+    if start is None:
+        return None
+    lines = lines[start:]
+    if not block:   # prose after the code: stop at the first line that is not diagram syntax
+        end = next((i for i, ln in enumerate(lines[1:], 1) if not re.search(r"-->|---|==>|-\.->|\[|\(|\{|^\s*(end|subgraph|direction)\b|:", ln)), len(lines))
+        lines = lines[:end]
+    if len(lines) < 2 or len(lines) > MAX_DIAGRAM_LINES:
         return None
     if any("```" in ln or re.search(r"\b(click|href|javascript)\b", ln, re.I) for ln in lines):
         return None   # no links or scripts from a model's reply
@@ -314,16 +339,25 @@ def _start() -> None:
         _worker.start()
 
 
+SKIP_TITLES = re.compile(r"^\s*(?:(?:chapter|part)\s*\w{1,6}\b[\s:.\-]*)?(?:index|contents|table\s+of\s+contents|glossary|"
+                         r"bibliography|references|acknowledg\w*|copyright|about\s+the\s+authors?|reminders|"
+                         r"how\s+to\s+get\s+(?:tax\s+)?help)\s*$", re.I)
+
+
 def chapters(lib) -> list[tuple]:
-    """[(index, file, item, last page)] of every top-level outline entry in the library."""
+    """[(index, file, item, last page)] of every top-level outline entry in the library: the user's
+    own documents first (the ones most likely to be asked about), back matter such as an index left out."""
     out = []
-    for index in getattr(lib, "indexes", {}).values():
+    indexes = getattr(lib, "indexes", {})
+    order = sorted(indexes, key=lambda name: name != "my-documents")
+    for index in (indexes[name] for name in order):
         for _, file in outline.files_in({"": index}):
             items = [it for it in outline.outline(index, file)["items"] if it.get("page")]
             top = [it for it in items if (it.get("level") or 1) == 1]
             for n, it in enumerate(top):
                 last = next((later["page"] - 1 for later in top[n + 1:] if later["page"] > it["page"]), None)
-                out.append((index, file, it, last))
+                if not SKIP_TITLES.match(it["title"]):
+                    out.append((index, file, it, last))
     return out
 
 

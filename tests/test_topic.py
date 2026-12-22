@@ -174,6 +174,10 @@ try:
           and "not checked" in shown and "moon" not in shown, shown)
     check("the diagram is kept with the summary", summary.load(summary._store_path(
         ix, "book.pdf", summary._key("book.pdf", item["title"], summary.chapter_parts(ix, "book.pdf", 3, 7))))["diagram"] == code)
+    check("Mermaid code inside a chatty reply is found", summary.clean_diagram(
+        'Here it is:\n\nflowchart TD\n  A["User"] --> B["Server"]\n\nThis shows the flow.') == 'flowchart TD\n  A["User"] --> B["Server"]')
+    check("back matter is not summarized ahead", summary.SKIP_TITLES.match("Index") and summary.SKIP_TITLES.match("Chapter 14 Glossary")
+          and not summary.SKIP_TITLES.match("Chapter 2 Nearby Friends"))
     check("a reply that is not a diagram is refused", summary.clean_diagram("Sure! Here is a diagram") is None
           and summary.clean_diagram('flowchart TD\n A --> B\n click A "http://x"') is None)
     r = topic.answer(ix, "summarize the chapter on proximity service, use diagrams")
