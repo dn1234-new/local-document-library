@@ -25,6 +25,7 @@ Rules (same as the MCP server):
     and the result is labelled "not verified".
 Built on Starlette (installed together with the mcp package), so nothing new to install.
 """
+import hashlib
 import json
 import os
 import re
@@ -91,7 +92,6 @@ TIMED = {"answered", "unsure", "clarify", "web"}   # replies that get the respon
 
 _library = None
 _library_key = None   # documents_key() when _library was opened
-_library_gen = 0      # counts libraries opened (single-user answer cache version)
 _libraries = None     # multi-user mode: tenancy.Libraries
 _who = threading.local()   # multi-user mode: the user of the question this thread is answering
 _reload_lock = threading.Lock()
@@ -249,9 +249,7 @@ def _single_library():
         if _library is None:
             print(f"[server] loading documents from {DATA_DIR}", file=sys.stderr, flush=True)
             _library = open_library(str(DATA_DIR))
-            _library_key = key
-            global _library_gen
-            _library_gen += 1
+            _library_key = key if key is not None else documents_key(str(DATA_DIR))
         return _library
 
 
@@ -715,10 +713,16 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
 
 
 def _answer_key(question: str, collection: str | None) -> str | None:
-    """The answer-cache key for this question (see src/cache.py). Single-user mode: kept in this
-    process, for the library that is open now (a reload makes a new version)."""
+    """The answer-cache key for this question (see src/cache.py), or None when saved answers must not
+    be used. Reads go to saved answers first, unless a document changed on disk and is not indexed
+    yet: then no saved answer is served and none is saved, since it would describe the old version.
+    Multi-user: the versions come from the files on disk, and a changed file is read before answering."""
     if not MULTIUSER:
-        return cache.answer_key(question, collection, f"single:{_library_gen}")
+        if _library_key is None or (AUTO_RELOAD and documents_key(str(DATA_DIR)) != _library_key):
+            return None   # being re-read (the watcher's note says so above the answer)
+        from config import CHAT_MODEL, EMBED_MODEL, GRADE_MODEL
+        version = hashlib.sha1(repr((_library_key, CHAT_MODEL, EMBED_MODEL, GRADE_MODEL)).encode()).hexdigest()[:16]
+        return cache.answer_key(question, collection, f"single:{version}")
     if _libraries is None:
         return None
     user = current_user()

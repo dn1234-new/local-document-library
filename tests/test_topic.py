@@ -239,7 +239,16 @@ res["diagram"] = "flowchart TD\n A --> B"
 check("a diagram is shown, marked as not checked", "```mermaid" in server.format_result(res) and "not checked" in server.format_result(res))
 check("time line", server.time_line(12.43, 3.1) == "_Answered in 12.4 s (3.1 s waiting for a turn)_"
       and server.time_line(0.01, 0, True) == "_From saved answers in 0.01 s_" and "2 min 5 s" in server.time_line(125, 0))
-check("single-user mode has an answer cache key", server._answer_key("q", None) is not None)
+docs = Path(tempfile.mkdtemp())
+(docs / "a.md").write_text("Refunds are paid within five days.")
+server.DATA_DIR, server.AUTO_RELOAD = docs, True
+server._library_key = server.documents_key(str(docs))
+key = server._answer_key("q", None)
+check("single-user mode: saved answers are read first", key is not None)
+(docs / "a.md").write_text("Refunds are paid within ten days, starting next year.")
+check("a document changed and not indexed yet: no saved answer is used", server._answer_key("q", None) is None)
+server._library_key = server.documents_key(str(docs))
+check("once it is indexed: a new version, so the old answer is not served", server._answer_key("q", None) not in (None, key))
 
 print("\nall passed" if not failed else f"\n{failed} FAILED")
 sys.exit(1 if failed else 0)
