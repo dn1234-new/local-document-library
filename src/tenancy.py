@@ -147,8 +147,23 @@ class Libraries:
         self._common_lib = None            # library.Library over the common collections only
         self._users: OrderedDict = OrderedDict()   # user key -> (private version, Library, common indexes)
         self._user_locks: dict[str, threading.Lock] = {}
+        self._reloading = None             # the common documents' key being read in the background
+        self.background_reload = os.environ.get("RAG_COMMON_RELOAD", "background") == "background"
 
     # ---------- common ----------
+
+    def common_pending(self) -> list[str] | None:
+        """While changed common documents are being read in the background: what changed, else None.
+        Saved answers are not used meanwhile (src/server.py), and replies say so."""
+        from library import documents_key
+        folder = common_dir(self.root)
+        key = documents_key(str(folder)) if folder.is_dir() else ()
+        with self._lock:
+            if self._common_lib is None or key == self._common_key:
+                return None
+            self._load_common()   # starts the background read if it is not running
+            changed = sorted({n for n, *_ in set(key) ^ set(self._common_key or ())})
+            return changed or ["common documents"]
 
     def _load_common(self):
         from library import Library, collection_folders, documents_key, store_name
@@ -156,6 +171,32 @@ class Libraries:
         key = documents_key(str(folder)) if folder.is_dir() else ()
         if key == self._common_key and self._common_lib is not None:
             return
+        if self._common_lib is not None and self.background_reload:
+            # Changed common documents are read in the background; everyone keeps the version read
+            # before until the new one is ready (no one waits on the shared lock meanwhile).
+            if self._reloading != key:
+                self._reloading = key
+                threading.Thread(target=self._reload_common, args=(key,), daemon=True, name="common-reload").start()
+            return
+        self._common, self._common_key, self._common_lib = self._read_common(folder, key)
+        self._users.clear()   # every user library holds the old common indexes (also checked in for_user)
+
+    def _reload_common(self, key) -> None:
+        try:
+            common, _, lib = self._read_common(common_dir(self.root), key)
+        except Exception as err:   # noqa: BLE001  (a broken file: keep the old version, try at the next change)
+            print(f"[users] re-reading the common documents failed: {type(err).__name__}: {err}", file=sys.stderr, flush=True)
+            with self._lock:
+                self._reloading = None
+            return
+        with self._lock:
+            self._common, self._common_key, self._common_lib = common, key, lib
+            self._users.clear()
+            self._reloading = None
+        print("[users] common documents re-read", file=sys.stderr, flush=True)
+
+    def _read_common(self, folder, key):
+        from library import Library, collection_folders, store_name
         indexes = {}
         if _has_documents(folder):
             for name, sub in collection_folders(str(folder)).items():
@@ -165,9 +206,7 @@ class Libraries:
                     continue
                 print(f"[users] common collection {name}: {sub}", file=sys.stderr, flush=True)
                 indexes[name] = self._open(str(sub), store_name=store_name(sub))
-        self._common, self._common_key = indexes, key
-        self._common_lib = Library(dict(indexes))
-        self._users.clear()   # every user library holds the old common indexes (also checked in for_user)
+        return indexes, key, Library(dict(indexes))
 
     def common_names(self) -> list[str]:
         with self._lock:

@@ -179,12 +179,15 @@ def _write(index, file, item, last, style, parts, path) -> dict | None:
     import rag
     import tracer
     import workers
+    import jobs
     with tracer.span("summary", title=item["title"], parts=len(parts)) as sp:
+        jobs.report(f"reading {item['title']} ({len(parts)} parts) and taking notes")
         notes = _notes(item["title"], parts)
         sp["notes"] = len(notes)
         if not notes:
             return None
         listing = "\n".join(f"[{n + 1}] {x['text']}" for n, x in enumerate(notes))
+        jobs.report(f"writing the summary of {item['title']} from {len(notes)} notes")
         got = rag.parse(rag.ask(SUMMARY_PROMPT.format(title=item["title"], file=file, notes=listing, rule=rag.DATA_RULE,
                                                       style=style, lo=SUMMARY_SENTENCES[0], hi=SUMMARY_SENTENCES[1]),
                                 stage="write"))
@@ -198,6 +201,7 @@ def _write(index, file, item, last, style, parts, path) -> dict | None:
                 todo.append([s_n, rag._CITE_MARK.sub("", str(s["text"])).strip(),
                              sorted({notes[c - 1]["part"] for c in cites})])
         todo = todo[:SUMMARY_SENTENCES[1] + 5]
+        jobs.report(f"checking {len(todo)} sentences of the summary against the chapter")
         verdicts = workers.map_llm(
             lambda t: bool(t[2]) and rag.check_support(t[1], [(p + 1, parts[p]["text"]) for p in t[2]]), todo)
         kept_sections, dropped = [], 0
@@ -222,6 +226,8 @@ def diagram(title: str, notes: list[str]) -> str | None:
     if not notes:
         return None
     import tracer
+    import jobs
+    jobs.report(f"drawing the diagram for {title}")
     listing = "\n".join(f"- {n}" for n in notes[:60])
     prompt = DIAGRAM_PROMPT.format(title=title, notes=listing, rule=rag.DATA_RULE)
     with tracer.span("diagram") as sp:

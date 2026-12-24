@@ -154,7 +154,14 @@ k_a = cache.answer_key("q", None, "v1", A.key, "p1")
 check("shared key ignores the user only without private docs", k_c == k_d and k_a != k_c)
 v1 = libs.common_version()
 (LIB / "common" / "handbook" / "extra.txt").write_text("The library closes at six.", encoding="utf-8")
-check("a common change gives a new version (old cache entries unused)", libs.common_version() != v1)
+pending = libs.common_pending()
+check("a common change is read in the background; saved answers wait for it", pending == ["handbook/extra.txt"]
+      and libs.common_version() == v1, pending)
+for _ in range(200):
+    if libs._reloading is None:
+        break
+    time.sleep(0.05)
+check("then a new version (old cache entries unused)", libs.common_version() != v1 and libs.common_pending() is None)
 calls.clear()
 ask(C, "When does the library open?")
 check("after a common change the question is answered again", len(calls) == 1)
@@ -275,7 +282,8 @@ with (TestClient(server.app, base_url="http://127.0.0.1:8000") if TestClient els
       t = t["choices"][0]["message"]["content"]
       check("next answer says the file was added, and finds it", "Added to your documents: evil_notes.txt" in t
             and "5150" in t, t[:200])
-      t2 = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": U.id}, json=q).json()
+      q2 = {"model": "document-search", "messages": [{"role": "user", "content": "And the heron password again?"}]}
+      t2 = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": U.id}, json=q2).json()
       check("the note is shown once", "Added to your documents" not in t2["choices"][0]["message"]["content"])
       t3 = http.post("/v1/chat/completions", headers={**auth, "x-openwebui-user-id": "someone-else"}, json=q).json()
       check("another user cannot find the uploaded file", "5150" not in t3["choices"][0]["message"]["content"])

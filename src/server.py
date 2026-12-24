@@ -25,6 +25,7 @@ Rules (same as the MCP server):
     and the result is labelled "not verified".
 Built on Starlette (installed together with the mcp package), so nothing new to install.
 """
+import asyncio
 import hashlib
 import json
 import os
@@ -57,6 +58,7 @@ from config import AUTO_RELOAD  # noqa: E402
 from library import documents_key, open_library  # noqa: E402
 import cache  # noqa: E402
 import fairqueue  # noqa: E402
+import jobs  # noqa: E402
 import summary  # noqa: E402
 import tenancy  # noqa: E402
 
@@ -533,7 +535,7 @@ def skill_turn(messages: list[dict], collection: str | None) -> str | None:
     last = text_of(msgs[-1]).strip()
     if last.startswith("!"):   # in case the chat window keeps "/" for its own commands
         last = "/" + last[1:]
-    ctx = skills.Context(get_library=get_library, collection=collection)
+    ctx = skills.Context(get_library=get_library, collection=collection, progress=jobs.report)
     if MULTIUSER:
         user = current_user()
         ctx = skills.Context(get_library=get_library, collection=tenancy.PRIVATE,
@@ -543,7 +545,7 @@ def skill_turn(messages: list[dict], collection: str | None) -> str | None:
                              study_dir=lambda folder: tenancy.study_dir(user, folder),
                              may_build=lambda folder: tenancy.may_build(user, folder),
                              research_dir=tenancy.RESEARCH_DIR / "users" / user.key,
-                             long_job=long_job, paths=False)
+                             long_job=long_job, paths=False, progress=jobs.report)
         name = last.split()[0][1:].lower() if skills.is_command(last) else None
         if name is not None and name not in tenancy.ALLOWED_COMMANDS:
             return (f"/{name} is not available when several people share this library yet. "
@@ -637,6 +639,10 @@ def respond(messages: list[dict], collection: str | None = None, user=None) -> t
         if busy:   # the user's new file is not searchable yet: say so now instead of a long silent wait
             return rag.inert_markdown(still_reading(busy)), {"status": "indexing", "tokens": 0}
         note = "" if task else upload_note(user)   # not into a chat-title request
+        pending = None if task or user is None or _libraries is None else _libraries.common_pending()
+        if pending:
+            note += (f"_Re-reading changed common documents ({', '.join(pending[:5])}). This answer comes from "
+                     f"the version read before; ask again in a few minutes to include the change._\n\n")
         text, info = _respond(messages, collection)
         text = note + text
     finally:
@@ -723,8 +729,8 @@ def _answer_key(question: str, collection: str | None) -> str | None:
         from config import CHAT_MODEL, EMBED_MODEL, GRADE_MODEL
         version = hashlib.sha1(repr((_library_key, CHAT_MODEL, EMBED_MODEL, GRADE_MODEL)).encode()).hexdigest()[:16]
         return cache.answer_key(question, collection, f"single:{version}")
-    if _libraries is None:
-        return None
+    if _libraries is None or _libraries.common_pending():
+        return None   # common documents being re-read: their saved answers are about the old version
     user = current_user()
     return cache.answer_key(question, collection, _libraries.common_version(),
                             user.key, _libraries.private_version(user))
@@ -963,29 +969,85 @@ async def chat(request: Request):
     who = user.key if user else "local"
     last = next((text_of(m) for m in reversed(messages) if m.get("role") == "user"), "")
 
-    async def answer() -> tuple[str, dict]:
-        """Wait for a turn in the fair queue, then answer in a worker thread."""
+    scope = collection_of(model)
+    key = jobs.job_key(who, scope, messages, text_of)
+
+    async def begin() -> tuple[dict | None, str | None, float]:
+        """The job for this question: one already running or done for the same chat messages (asked
+        again, also after the chat was closed), else a new one, started after a turn in the fair queue.
+        Returns (job, refusal text, seconds waited for a turn)."""
+        job = jobs.find(key)
+        if job is not None:
+            return job, None, 0.0
         try:
             await _queue.acquire(who)
         except fairqueue.QueueFull as err:
-            return f"Please wait: {err}. Ask again when one is answered.", {"status": "queue_full", "tokens": 0}
+            return None, f"Please wait: {err}. Ask again when one is answered.", 0.0
         waited = round(time.time() - started, 2)
+        loop = asyncio.get_running_loop()
+
+        def work():
+            try:
+                return respond(messages, scope, user)
+            finally:   # the turn ends when the work does, even if the asker went away
+                loop.call_soon_threadsafe(_queue.release)
         try:
-            text, info = await run_in_threadpool(respond, messages, collection_of(model), user)
-        except Exception as err:  # Ollama down, bad document, ...
-            print(f"[server] error: {type(err).__name__}: {err}", file=sys.stderr)
-            text, info = f"Something went wrong while searching: {type(err).__name__}: {err}", {"status": "error", "tokens": 0}
-        finally:
+            return jobs.start(key, work), None, waited
+        except Exception:
             _queue.release()
+            raise
+
+    def finish(job: dict, waited: float, reused: bool) -> tuple[str, dict]:
+        text, info = job["text"], dict(job.get("info") or {})
+        if job["status"] == "failed":
+            print(f"[server] error: {text}", file=sys.stderr)
         seconds = round(time.time() - started, 2)
-        log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
-             **({"user": user.key} if user else {}), "waited": waited, "seconds": seconds})
+        if not reused:
+            log({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "question": last[:200], **info,
+                 **({"user": user.key} if user else {}), "waited": waited, "seconds": seconds})
         if SHOW_TIME and info.get("status") in TIMED:
-            text += "\n\n" + time_line(seconds, waited, info.get("cached"))
+            text += "\n\n" + time_line(seconds, waited, info.get("cached") or reused)
         return text, info
 
+    async def wait_for(job: dict, limit: float | None = None):
+        """Yields progress lines while the job runs, then the finished job (or None after limit seconds)."""
+        t0, last_line, shown = time.time(), 0.0, ""
+        while True:
+            now = jobs.get(key) or job
+            if now["status"] in ("done", "failed"):
+                yield now
+                return
+            if now["status"] == "gone":
+                yield {**now, "status": "failed", "info": {"status": "error", "tokens": 0},
+                       "text": "The work on this question stopped (the server restarted?). Please ask again."}
+                return
+            busy = time.time() - t0
+            if limit is not None and busy >= limit:
+                yield None
+                return
+            line = jobs.current_progress(now)
+            if busy >= FIRST_PROGRESS and (last_line == 0 or time.time() - last_line >= PROGRESS_EVERY
+                                           and (line != shown or time.time() - last_line >= 2 * PROGRESS_EVERY)):
+                note = "" if last_line else " You can close this chat: ask the same question here later to get the result."
+                yield f"_Still working ({_took(time.time() - started)}){': ' + line if line else ''}.{note}_"
+                last_line, shown = time.time(), line
+            await asyncio.sleep(0.05 if busy < 3 else 0.5)   # quick replies are not held back
+
     if not stream:
-        text, info = await answer()
+        job, refused, waited = await begin()
+        if refused:
+            text, info = refused, {"status": "queue_full", "tokens": 0}
+        else:
+            reused = job["status"] == "done"
+            done = None
+            async for item in wait_for(job, limit=NONSTREAM_WAIT):
+                if not isinstance(item, str):
+                    done = item
+            if done is None:
+                text, info = (f"_Still working on this ({jobs.current_progress(jobs.get(key) or job) or 'started'}). "
+                              "Ask the same question again in a minute to get the result._"), {"status": "working", "tokens": 0}
+            else:
+                text, info = finish(done, waited, reused)
         return JSONResponse({"id": cid, "object": "chat.completion", "created": created, "model": model,
                              "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                           "finish_reason": "stop"}],
@@ -994,10 +1056,20 @@ async def chat(request: Request):
 
     async def events():
         yield chunk(cid, created, model, {"role": "assistant", "content": ""})
-        if _queue.must_wait():   # say so at once, instead of a silent wait
+        if jobs.find(key) is None and _queue.must_wait():   # say so at once, instead of a silent wait
             ahead = _queue.waiting() + 1
             yield chunk(cid, created, model, {"content": f"_Waiting for a turn: {ahead} question(s) ahead._\n\n"})
-        text, _ = await answer()
+        job, refused, waited = await begin()
+        if refused:
+            text = refused
+        else:
+            reused = job["status"] == "done"
+            text = ""
+            async for item in wait_for(job):
+                if isinstance(item, str):
+                    yield chunk(cid, created, model, {"content": item + "\n\n"})
+                else:
+                    text, _ = finish(item, waited, reused)
         for part in text.split("\n\n"):  # the answer is ready at once; send it paragraph by paragraph
             yield chunk(cid, created, model, {"content": part + "\n\n"})
         yield chunk(cid, created, model, {}, finish="stop")
@@ -1006,10 +1078,19 @@ async def chat(request: Request):
     return StreamingResponse(events(), media_type="text/event-stream")
 
 
+FIRST_PROGRESS = 8      # seconds before the first "still working" line of a long reply
+PROGRESS_EVERY = 30     # seconds between such lines (a new step, or every minute at least)
+NONSTREAM_WAIT = float(os.environ.get("RAG_NONSTREAM_WAIT", "50"))   # clients that do not stream: then "ask again"
+
+
+def _took(seconds: float) -> str:
+    return f"{seconds:.2f} s" if seconds < 1 else f"{seconds:.1f} s" if seconds < 60 else \
+        f"{int(seconds // 60)} min {int(seconds % 60)} s"
+
+
 def time_line(seconds: float, waited: float, cached: bool = False) -> str:
     """'_Answered in 12.4 s (3.1 s waiting for a turn)_': from the question reaching this server to the answer."""
-    took = f"{seconds:.2f} s" if seconds < 1 else f"{seconds:.1f} s" if seconds < 60 else \
-        f"{int(seconds // 60)} min {int(seconds % 60)} s"
+    took = _took(seconds)
     wait = f" ({waited:.1f} s waiting for a turn)" if waited >= 1 else ""
     return f"_{'From saved answers' if cached else 'Answered'} in {took}{wait}_"
 
