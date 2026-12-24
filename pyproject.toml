@@ -25,5 +25,6 @@ chat = ["starlette", "uvicorn"]
 mcp = ["mcp"]
 web = ["scrapling[rag]>=0.5.2", "tinysuite-search>=0.7.1"]
 shared = ["valkey"]   # multi-user mode across several server instances (src/cache.py)
+a2a = ["a2a-sdk[http-server]>=1.4,<2"]   # the library as an A2A agent, RAG_A2A=1 (src/a2a_agent.py)
 dev = ["reportlab", "httpx"]
 all = ["local-document-library[ocr,docx,chat,mcp,web]"]

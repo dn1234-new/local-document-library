@@ -8,13 +8,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[chat,mcp,dev]"
+      - run: pip install -e ".[chat,mcp,dev,a2a]"
       - run: python scripts/privacy_scan.py
       - name: offline tests (no Ollama needed)
         env:
           RAG_TRACE: "0"
           RAG_WARMUP: "0"
         run: |
-          for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck test_models test_workers test_research test_multiuser test_scaleout test_outline test_formats test_topic test_jobs; do
+          for t in test_picker_rules test_join test_write test_reload test_security test_progress test_commands test_collection_files test_tables test_library test_trace test_doctor test_skills test_tutor test_keepalive test_store test_injection test_selfcheck test_models test_workers test_research test_multiuser test_scaleout test_outline test_formats test_topic test_jobs test_a2a; do
             python tests/$t.py || exit 1
           done

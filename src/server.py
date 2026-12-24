@@ -1127,7 +1127,8 @@ async def dashboard(request: Request):
 
 app = Starlette(routes=[Route("/dashboard", dashboard), Route("/", home), Route("/v1", home), Route("/v1/models", models), Route("/v1/chat/completions", chat, methods=["POST"]), Route("/v1/library/upload", upload, methods=["POST"]),
                          Route("/v1/library/process", process, methods=["PUT"]),
-                         Route("/v1/library/forget-user", forget_user, methods=["POST"])],
+                         Route("/v1/library/forget-user", forget_user, methods=["POST"]),
+                         *__import__("a2a_agent").routes(sys.modules[__name__])],   # RAG_A2A=1 (src/a2a_agent.py)
                 lifespan=lifespan, middleware=[Middleware(LocalOnly)])
 
 if __name__ == "__main__":
