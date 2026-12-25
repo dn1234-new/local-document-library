@@ -704,18 +704,28 @@ def _respond(messages: list[dict], collection: str | None = None) -> tuple[str, 
         tracer.discard_preset()   # no trace for a cached answer
         remember_evidence(hit["text"], hit.get("evidence"))
         return shown + hit["text"], {"status": "answered", "tokens": condense_tokens, "cached": True,
-                                     "condense_tokens": condense_tokens, "collection": hit.get("collection")}
+                                     "condense_tokens": condense_tokens, "collection": hit.get("collection"),
+                                     "quotes": hit.get("quotes") or []}
     result = lib.answer(question, extra_context=action["detail"] or None, collection=collection)
     text, evidence = format_result(result), evidence_reply(result)
     remember_evidence(text, evidence)
+    quotes = quotes_of(result)
     if key and result.get("status") == "answered":
-        cache.put_answer(key, {"text": text, "evidence": evidence, "collection": result.get("collection")})
+        cache.put_answer(key, {"text": text, "evidence": evidence, "collection": result.get("collection"),
+                               "quotes": quotes})
     tokens = result.get("tokens") or {}
     return shown + text, {
         "status": result["status"], "tokens": (tokens.get("total") or 0) + condense_tokens,
         "input": tokens.get("input") or 0, "output": tokens.get("output") or 0,
         "condensed": bool(shown), "condense_tokens": condense_tokens, "collection": result.get("collection"),
-        "trace_id": result.get("trace_id")}
+        "trace_id": result.get("trace_id"), "quotes": quotes}
+
+
+def quotes_of(result: dict) -> list[dict]:
+    """The quotes an answer rests on, as data (for agents asking over A2A, src/a2a_agent.py)."""
+    import research
+    return [{"quote": str(e.get("quote") or ""), "file": e.get("file"), "page": e.get("page"), "where": e.get("where")}
+            for e in research._quotes_of(result) if e.get("quote")]
 
 
 def _answer_key(question: str, collection: str | None) -> str | None:

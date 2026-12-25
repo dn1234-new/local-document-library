@@ -31,24 +31,13 @@ def default_key() -> str:
 
 def local_token(email: str) -> str:
     """A signed user token for one Open WebUI account on this machine (local testing only)."""
-    import base64
-    import hashlib
-    import hmac
-    import json
-    import sqlite3
-    secret = (ROOT / ".install" / "user_jwt_secret").read_text().strip()
-    db = sqlite3.connect(f"file:{ROOT / '.webui-data' / 'webui.db'}?mode=ro", uri=True)
-    row = db.execute('SELECT id, role FROM "user" WHERE lower(email) = lower(?)', (email,)).fetchone()
-    db.close()
-    if not row:
-        raise SystemExit(f"No Open WebUI account with the email {email}.")
-
-    def b64(data: bytes) -> str:
-        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-    body = b64(json.dumps({"sub": row[0], "email": email, "role": row[1], "exp": int(time.time()) + 600}).encode())
-    sig = b64(hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest())
-    return f"{head}.{body}.{sig}"
+    import sys
+    sys.path.insert(0, str(ROOT / "src"))
+    from a2a_remote import local_token as make
+    try:
+        return make(email)
+    except ValueError as err:
+        raise SystemExit(f"{err}.")
 
 
 async def main(url: str, key: str, question: str, user_jwt: str | None) -> None:
@@ -72,6 +61,11 @@ async def main(url: str, key: str, question: str, user_jwt: str | None) -> None:
                 print(f"[{time.time() - t0:6.1f} s] {state.replace('TASK_STATE_', '').lower():14} {note}")
             elif ev.HasField("artifact_update"):
                 a = ev.artifact_update.artifact
+                if a.name == "quotes":   # data for agents that gather quotes (research --agents)
+                    from google.protobuf.json_format import MessageToDict
+                    d = next((MessageToDict(p.data) for p in a.parts if p.HasField("data")), {})
+                    print(f"--- quotes (data): status {d.get('status')}, {len(d.get('quotes') or [])} quote(s) ---\n")
+                    continue
                 print(f"\n--- {a.name} ---\n" + "\n".join(p.text for p in a.parts) + "\n")
             elif ev.HasField("task"):
                 print(f"[{time.time() - t0:6.1f} s] task {ev.task.id}")

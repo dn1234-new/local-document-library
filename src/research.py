@@ -32,6 +32,16 @@ Prompt injection: gatherers only pass on quotes that already passed rag.score_un
 speak to an AI are left out), every prompt that shows quotes carries rag.DATA_RULE, and the report
 shows quotes and model text with links and images made inert (rag.inert_markdown).
 
+Delegation over A2A (step B, --agents or agents=[...]): the gatherers' searches go to other library
+agents (src/a2a_agent.py on another server, or the same server acting for another user) as A2A
+tasks, all agents at once for each part (src/a2a_remote.py). Each agent searches only the documents
+it may see and sends back its status and quotes as data; the coordinator merges them (the same
+quote twice is kept once) and the analyst, writer and checker run here as before. An agent that
+fails or times out is listed in the report, and the run goes on. Web search for gaps is off in
+this mode (there is no collection here to add pages to). The agents' own model tokens are counted
+separately ("in the agents"). On one machine all agents share the same model, so this is slower
+than the in-process run; it exists to learn delegation, not for speed.
+
 Limits of the idea, said plainly: every agent is the same chat model, so the gain can only come
 from the structure (more searches, a plan, a check of every sentence), at several times the tokens
 and time of one answer. tests/check_research.py measures it against the single answer.
@@ -172,6 +182,8 @@ def _over(state: dict, t0: float, calls0: int) -> str | None:
 
 def _quotes_of(result: dict) -> list[dict]:
     """What a gatherer hands back from one answer: quotes with their source, no prose."""
+    if "agent_quotes" in result:   # gathered by agents over A2A: already chosen by each agent
+        return result["agent_quotes"]
     ev = result.get("evidence") or []
     if result.get("status") == "answered":
         cited = [e for e in ev if e.get("cited")] or ev[:1]
@@ -248,6 +260,8 @@ def gather(answer_fn, question: str, run_id: str) -> dict:
             out.update(status=r.get("status"), answer=r.get("answer"),
                        clarifying_question=r.get("clarifying_question"), quotes=_quotes_of(r),
                        trace_id=tracer.finish(r))
+            if "agents" in r:
+                out["agents"] = r["agents"]
         except Exception as exc:   # noqa: BLE001  (one failed part must not end the run)
             tracer.finish(error=exc)
             out.update(status="error", error=f"{type(exc).__name__}: {exc}", quotes=[])
@@ -414,9 +428,15 @@ def render(state: dict) -> str:
                   f"`/library undo {state['scope']}` removes them."]
     if state.get("skipped"):
         lines += ["", "Skipped to stay within the limits: " + "; ".join(state["skipped"]) + "."]
+    failed = [(g["question"], a) for g in _all_gathered(state) for a in g.get("agents") or [] if a.get("error")]
+    if failed:
+        lines += ["", "## Agents that did not answer", ""] + [
+            f"- {safe(a['agent'])} on \"{safe(q[:80])}\": {safe(a['error'][:200])}" for q, a in failed]
     t = state.get("tokens") or {}
+    by = f" (searches by {len(state['agents'])} agents over A2A: {state.get('agent_tokens', 0)} more tokens in the agents)" \
+        if state.get("agents") else ""
     lines += ["", f"Run {state['run_id']}: {len(state.get('parts') or [])} part(s), "
-              f"{t.get('calls', '?')} model calls, {t.get('total', '?')} tokens, {state.get('seconds', '?')} s. "
+              f"{t.get('calls', '?')} model calls, {t.get('total', '?')} tokens{by}, {state.get('seconds', '?')} s. "
               f"Saved in research/{state['run_id']}/."]
     return "\n".join(lines)
 
@@ -439,20 +459,55 @@ def _map_parts(fn, parts: list) -> list:
     return [fn(p) for p in parts]
 
 
+class _AgentsLibrary:
+    """Stands in for a library.Library when the documents are behind A2A agents: no local index."""
+    indexes: dict = {}
+    all_index = None
+
+    def route(self, question, collection=None):
+        return {"question": question, "collection": ALL}
+
+    def about(self, name):
+        return ""
+
+
+def agent_answer(agents, question: str) -> dict:
+    """One part asked of every agent at once (src/a2a_remote.py), merged like one answer: answered
+    when any agent answered; each agent's quotes kept (at most QUOTES_PER_ANSWER from each)."""
+    import a2a_remote
+    got = a2a_remote.ask_all(agents, question)
+    quotes, seen = [], set()
+    for g in got:
+        for q in (g.get("quotes") or [])[:QUOTES_PER_ANSWER]:
+            if _norm(q["quote"]) not in seen:
+                seen.add(_norm(q["quote"]))
+                quotes.append({**q, "agent": g["agent"]})
+    statuses = [g.get("status") for g in got]
+    status = next((s for s in ("answered", "clarify") if s in statuses), "unsure" if quotes or "unsure" in statuses else "error")
+    answers = [g["answer"] for g in got if g.get("status") == "answered" and g.get("answer")]
+    return {"status": status, "answer": answers[0] if answers else None, "agent_quotes": quotes,
+            "agents": [{k: g.get(k) for k in ("agent", "status", "seconds", "tokens", "error") if g.get(k) is not None}
+                       for g in got]}
+
+
 def run(lib, question: str, depth: str | None = None, collection: str | None = None,
-        folder_for=None, progress=None, run_id: str | None = None, folder: Path | None = None) -> dict:
+        folder_for=None, progress=None, run_id: str | None = None, folder: Path | None = None,
+        agents=None) -> dict:
     """Research a question over a library.Library. Returns the state, with "report" (Markdown),
     "path" (the report file) and "reload" (True when web pages were added to a collection).
     folder_for(name) -> the collection's folder, used only to add web pages for gaps.
-    folder: where runs are kept (default RUN_DIR; multi-user mode gives each user their own)."""
+    folder: where runs are kept (default RUN_DIR; multi-user mode gives each user their own).
+    agents: a list of a2a_remote.Agent: the parts are searched by those agents over A2A instead
+    (lib may then be None)."""
     _run_place.dir = folder
     try:
-        return _run(lib, question, depth, collection, folder_for, progress, run_id)
+        return _run(lib if lib is not None else _AgentsLibrary(), question, depth, collection, folder_for,
+                    progress, run_id, agents)
     finally:
         _run_place.dir = None
 
 
-def _run(lib, question, depth, collection, folder_for, progress, run_id) -> dict:
+def _run(lib, question, depth, collection, folder_for, progress, run_id, agents=None) -> dict:
     say = progress or (lambda s: None)
     if run_id:
         state = load(run_id)
@@ -465,16 +520,24 @@ def _run(lib, question, depth, collection, folder_for, progress, run_id) -> dict
         question = r["question"]
         state = new_state(question, depth, r["collection"])
     scope = state["scope"]
-    index = lib.all_index if scope == ALL or scope not in lib.indexes else lib.indexes[scope]
+    if agents:
+        state["agents"] = [a.name for a in agents]
 
-    def answer_fn(q):
-        result = rag.answer_question(index, q)
-        result["collection"] = scope
-        return result
+        def answer_fn(q):
+            return agent_answer(agents, q)
+    else:
+        index = lib.all_index if scope == ALL or scope not in lib.indexes else lib.indexes[scope]
+
+        def answer_fn(q):
+            result = rag.answer_question(index, q)
+            result["collection"] = scope
+            return result
 
     def gather_one(q):
         g = gather(answer_fn, q, state["run_id"])
-        say(f"  {g['status']} in {g['seconds']} s, {len(g.get('quotes') or [])} quote(s): {q[:70]}")
+        by = "".join(f"; {a['agent']}: {a.get('status')}" + (f" ({a['error'][:80]})" if a.get("error") else "")
+                     for a in g.get("agents") or [])
+        say(f"  {g['status']} in {g['seconds']} s, {len(g.get('quotes') or [])} quote(s): {q[:70]}{by}")
         return g
 
     t0, calls0 = time.time(), 0
@@ -534,7 +597,7 @@ def _run(lib, question, depth, collection, folder_for, progress, run_id) -> dict
                     _add_quotes(state, g["question"], g.get("quotes") or [])
                 save(state)
             if "web" not in steps:
-                steps["web"] = _web_gaps(state, lib, folder_for, t0, calls0, say)
+                steps["web"] = {"searched": [], "off": True} if agents else _web_gaps(state, lib, folder_for, t0, calls0, say)
                 save(state)
             if "write" not in steps:
                 if state["quotes"]:
@@ -561,6 +624,8 @@ def _run(lib, question, depth, collection, folder_for, progress, run_id) -> dict
         save(state)
         raise
     state["tokens"] = meter.snapshot()
+    if agents:
+        state["agent_tokens"] = sum(int(a.get("tokens") or 0) for g in _all_gathered(state) for a in g.get("agents") or [])
     state["seconds"] = round(time.time() - t0, 1) + float(state.get("seconds_before") or 0)
     state["seconds_before"] = state["seconds"]
     state["report"] = render(state)
@@ -648,6 +713,8 @@ def main() -> None:
     ap.add_argument("--resume", metavar="RUN_ID")
     ap.add_argument("--dir", default=None, help="the library folder (default: collections/ or RAG_DATA_DIR)")
     ap.add_argument("--list", action="store_true", help="list earlier runs")
+    ap.add_argument("--agents", help="search through these A2A library agents instead, comma separated: "
+                    "URL or URL#as=<email> (multi-user mode, local test)")
     a = ap.parse_args()
     if a.list:
         print("\n".join(runs()) or "No research runs yet.")
@@ -655,6 +722,13 @@ def main() -> None:
     if not a.question and not a.resume:
         ap.error("give a question, or --resume RUN_ID")
     tracer.SOURCE = "cli"
+    if a.agents:
+        import a2a_remote
+        state = run(None, a.question, depth=a.depth, progress=lambda s: print(s, file=sys.stderr, flush=True),
+                    run_id=a.resume, agents=a2a_remote.parse_agents(a.agents))
+        print(state["report"])
+        print(f"\nReport: {state['path']}", file=sys.stderr)
+        return
     root = a.dir or str(project.library_root())
     lib = open_library(root)
 

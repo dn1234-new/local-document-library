@@ -1,0 +1,13 @@
+[
+ {"question": "What are the rules for claiming someone as a dependent?",
+  "key_facts": [["qualifying child"], ["qualifying relative"], ["gross income"], ["support"], ["joint return"]]},
+ {"question": "How does filing status change the standard deduction?",
+  "key_facts": [["single"], ["married filing jointly"], ["head of household"], ["married filing separately"], ["qualifying surviving spouse"]]},
+ {"question": "What extra tax benefits do older or blind taxpayers get?",
+  "key_facts": [["65"], ["blind"], ["enhanced deduction", "seniors"], ["modified adjusted gross income", "MAGI"]]},
+ {"question": "How can a system push friends' location updates to users in real time?",
+  "key_facts": [["WebSocket"], ["Pub/Sub", "publish"], ["Redis"], ["TTL", "time to live"], ["cache"]]},
+ {"question": "How should a large system store location history?",
+  "key_facts": [["Cassandra"], ["shard"], ["user ID", "user_id"], ["write"]]},
+ {"question": "What is the refund policy for gym memberships?", "key_facts": []}
+]

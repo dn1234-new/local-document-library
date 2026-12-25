@@ -5,7 +5,9 @@ What another agent sees:
     research). Public, like any agent card; it names no documents.
   - POST /a2a (JSON-RPC, A2A v1): a message becomes a task. The task reports "working" with the
     current step while it runs (the same steps the chat shows, src/jobs.py), then an "answer"
-    artifact (the reply as Markdown) and, when the answer has quotes, an "evidence" artifact.
+    artifact (the reply as Markdown), when the answer has quotes an "evidence" artifact, and a
+    "quotes" artifact as data ({status, tokens, quotes: [{quote, file, page, where}]}) for agents
+    that gather quotes, such as research run with --agents (src/a2a_remote.py).
 
 How it is built: the message runs exactly like a chat question (server.respond), as a background
 job, after a turn in the same fair queue as the chat, so A2A tasks and chat questions share the
@@ -57,6 +59,15 @@ def card(url: str):
                                    "Takes minutes.",
                        examples=["/research how do proximity services scale?"]),
         ])
+
+
+def _data_part(data):
+    """A structured (JSON) part: the answer's status, tokens and quotes, for agents that gather quotes."""
+    from a2a.types import Part
+    from google.protobuf import json_format, struct_pb2
+    value = struct_pb2.Value()
+    json_format.ParseDict(data, value)
+    return Part(data=value, media_type="application/json")
 
 
 class LibraryExecutor:
@@ -133,6 +144,10 @@ class LibraryExecutor:
         evidence = cache.get_evidence(scope, reply.replace("&lt;", "<").split("_" + srv.SOURCES)[0])
         if evidence:
             await up.add_artifact([Part(text=evidence)], name="evidence")
+        info = now.get("info") or {}
+        data = {"status": info.get("status"), "tokens": int(info.get("tokens") or 0),
+                "quotes": [{k: v for k, v in q.items() if v is not None} for q in info.get("quotes") or []]}
+        await up.add_artifact([_data_part(data)], name="quotes")
         await up.complete()
 
     async def cancel(self, context, event_queue) -> None:
