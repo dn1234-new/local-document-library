@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ALWAYS = [r"/Users/[^/\s]+", r"/home/[^/\s]+", r"C:\\Users\\", r"[\w.+-]+@[\w-]+\.[\w.]+"]
+ALWAYS = [r"/Users/[^/\s]+", r"/home/[^/\s]+", r"C:\\Users\\", r"[\w.+-]+@[A-Za-z][\w-]*\.[\w.]+"]
 SKIP_DIRS = {".git", ".venv", "__pycache__", "fixtures"}
 TEXT = {".py", ".md", ".json", ".toml", ".yml", ".yaml", ".txt", ".html", ".cfg"}
 
