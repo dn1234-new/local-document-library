@@ -96,5 +96,38 @@ check("picker keeps the row whole and apart",
 check("pypdf frame line is not a row", is_table_row("|  ANNUAL  |"), False)
 check("pypdf line with a bar but no name: value is not a row", is_table_row("Page 3 | Chapter 14"), False)
 
+# 11. Prefilter (config.TABLE_PREFILTER): same rows, fewer pages parsed. Uses the public IRS PDF.
+P501 = Path(__file__).resolve().parent / "public" / "p501.pdf"
+try:
+    import pypdfium2  # noqa: F401
+    import pdfplumber  # noqa: F401
+    have_libs = True
+except ImportError:
+    have_libs = False
+if have_libs and P501.exists():
+    import config
+    import loader
+    import tables
+    from pypdf import PdfReader
+    texts = {i: p.extract_text() or "" for i, p in enumerate(PdfReader(str(P501)).pages)}
+    config.TABLE_PREFILTER = False
+    every = tables.read_tables(P501, texts)
+    config.TABLE_PREFILTER = True
+    filtered = tables.read_tables(P501, texts)
+    check("prefilter: the same table rows as reading every page", filtered == every, True)
+    cand = tables.candidate_pages(P501)
+    check("prefilter: every page with a table is a candidate", set(every) <= set(cand), True)
+    check("prefilter: most pages are skipped", len(cand) < len(texts) / 2, True)
+    loader.PDF_TEXT = "pdfium"
+    docs, _ = loader._load_pdf(P501)
+    check("pdfium text: one document per page, metadata as before",
+          (len(docs), sorted(docs[0].metadata)), (31, ["page", "page_label", "source", "total_pages"]))
+    check("pdfium text: hyphenation mark removed and words joined",
+          any("\ufffe" in d.page_content for d in docs) or "\r" in docs[3].page_content, False)
+    check("pdfium text: table rows still appended", sum(d.metadata.get("table_rows", 0) for d in docs), 40)
+    loader.PDF_TEXT = "pypdf"
+else:
+    print("SKIP  prefilter and pdfium text (pdfplumber, pypdfium2 or tests/public/p501.pdf missing)")
+
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)

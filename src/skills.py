@@ -247,6 +247,21 @@ class Context:
     get_library: Callable[[], object]          # returns a library.Library
     collection: str | None = None              # the tutor's project, if any
     ask: Callable[[str, str], str] | None = None    # chat model call (prompt, stage) -> text; default rag.ask
+    progress: Callable[[str], None] | None = None   # where a long action reports its steps (the terminal)
+    # Multi-user mode (src/tenancy.py): which folder a collection name means for this user (may raise
+    # PermissionError), and why an item to add is refused (None = allowed). None = the single-user rules.
+    folder_for: Callable[[str], object] | None = None
+    check_item: Callable[[str], str | None] | None = None
+    # Multi-user mode: the folder a collection name means for READING (study guides); where a folder's
+    # study guide lives; why the user may not build one (None = may); where research runs go; and
+    # long_job(), a context manager for minutes-long work that raises RuntimeError("why") when the
+    # server is too busy. paths=False: replies name no files on the server's disk.
+    read_folder: Callable[[str], object] | None = None
+    study_dir: Callable[[object], object] | None = None
+    may_build: Callable[[object], str | None] | None = None
+    research_dir: object | None = None
+    long_job: Callable[[], object] | None = None
+    paths: bool = True
 
 
 def _log(entry: dict) -> None:
@@ -580,6 +595,8 @@ You have {left} tool call(s) left."""
 def _where(e: dict) -> str:
     if e.get("url"):
         return f"{e['file']} ({e['url']}{', fetched ' + e['fetched'] if e.get('fetched') else ''})"
+    if e.get("where"):
+        return f"{e['file']}, {e['where']}"
     return f"{e['file']}, page {e['page']}" if e.get("page") else str(e.get("file"))
 
 
@@ -716,7 +733,8 @@ def main(args: list[str]) -> None:
     if not line.startswith("/"):
         line = "/" + line
     lib = {}
-    ctx = Context(get_library=lambda: lib.setdefault("x", open_library(str(project.library_root()))))
+    ctx = Context(get_library=lambda: lib.setdefault("x", open_library(str(project.library_root()))),
+                  progress=lambda s: print(s, file=sys.stderr, flush=True))
     terminal(handle(line, ctx))
 
 

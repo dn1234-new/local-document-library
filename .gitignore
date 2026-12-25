@@ -1,10 +1,11 @@
 # Your documents and everything derived from them stay local
 data/
 collections/
+library/
 removed/
 index_store/
 study/
-research/
+/research/
 logs/
 tests/generation_*.json
 tests/results*/

@@ -5,8 +5,10 @@
 #   scripts/install.sh --no-webui   skip Open WebUI (terminal, MCP and chat server only)
 #   scripts/install.sh --no-ollama-install   stop with a link instead of installing Ollama
 #
+# Needs Python 3.11 or 3.12 (Open WebUI 0.13.5 supports only these); on a Mac:
+# brew install python@3.12. Packages are installed with pip into virtual environments here.
 # Safe to run again: finished steps are skipped. Everything it creates stays inside this
-# folder (Python, packages, Open WebUI and its data), except Ollama and its models, so
+# folder (packages, pip's cache, Open WebUI and its data), except Ollama and its models, so
 # scripts/uninstall.sh can remove it all (Ollama only with --all, and only if this script
 # installed it). It never changes your shell profile or PATH.
 set -euo pipefail
@@ -15,9 +17,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 STATE="$ROOT/.install"
 MANIFEST="$STATE/manifest"
-PYTHON_VERSION="3.12"
 WEBUI_VERSION="0.13.5"
-UV_VERSION="0.11.32"
 WITH_WEBUI=1
 WITH_MODELS=1
 WITH_CHECK=1
@@ -41,10 +41,9 @@ record() { grep -qxF "$1" "$MANIFEST" 2>/dev/null || echo "$1" >> "$MANIFEST"; }
 mkdir -p "$STATE"
 touch "$MANIFEST"
 
-# uv keeps its Python downloads, cache and tools inside this folder.
-export UV_PYTHON_INSTALL_DIR="$STATE/python"
-export UV_CACHE_DIR="$STATE/cache"
-export UV_NO_MODIFY_PATH=1
+# pip keeps its download cache inside this folder (removed by scripts/uninstall.sh).
+export PIP_CACHE_DIR="$STATE/pip-cache"
+export PIP_DISABLE_PIP_VERSION_CHECK=1
 
 say "Checking this computer"
 OS="$(uname -s)"
@@ -110,39 +109,50 @@ fi
 note "Ollama is running."
 echo "$OLLAMA" > "$STATE/ollama_path"
 
-say "Getting uv (Python installer)"
-if command -v uv >/dev/null; then
-  UV="$(command -v uv)"
-  note "Using your uv: $UV"
-elif [ -x "$STATE/bin/uv" ]; then
-  UV="$STATE/bin/uv"
-  note "Using uv installed earlier: $UV"
-else
-  note "Downloading uv $UV_VERSION into $STATE/bin (your PATH and shell profile are not changed)."
-  curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | env UV_INSTALL_DIR="$STATE/bin" UV_NO_MODIFY_PATH=1 sh >/dev/null
-  UV="$STATE/bin/uv"
-  [ -x "$UV" ] || fail "uv could not be installed."
+say "Checking Python"
+find_python() {
+  for py in python3.12 python3.11 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 /usr/local/bin/python3.12 /usr/local/bin/python3.11 python3; do
+    command -v "$py" >/dev/null 2>&1 || continue
+    "$py" -c 'import sys; sys.exit(0 if sys.version_info[:2] in ((3, 11), (3, 12)) else 1)' 2>/dev/null && { command -v "$py"; return; }
+  done
+}
+PY="$(find_python || true)"
+if [ -z "$PY" ]; then
+  if [ "$OS" = Darwin ]; then
+    fail "Python 3.11 or 3.12 is needed (Open WebUI supports only these). Install it with: brew install python@3.12 ; then run this again."
+  else
+    fail "Python 3.11 or 3.12 is needed (Open WebUI supports only these), with its venv module (on Ubuntu: sudo apt install python3.12 python3.12-venv). Then run this again."
+  fi
 fi
+note "Python: $PY ($("$PY" -c 'import platform; print(platform.python_version())'))"
 
-say "Setting up the app (Python $PYTHON_VERSION in .venv)"
-if [ ! -x .venv/bin/python ]; then
-  "$UV" venv --quiet --python "$PYTHON_VERSION" .venv
-  record "dir .venv"
-else
-  note ".venv already exists."
-fi
-"$UV" pip install --quiet --python .venv/bin/python -e ".[all]"
+# A virtual environment with pip in it. One made earlier without pip (older installs used uv)
+# gets pip added with Python's own ensurepip.
+make_venv() {
+  if [ ! -x "$1/bin/python" ]; then
+    "$PY" -m venv "$1" || fail "could not create $1 (on Ubuntu: sudo apt install python3.12-venv)."
+    record "dir $1"
+  fi
+  if ! "$1/bin/python" -m pip --version >/dev/null 2>&1; then
+    note "Adding pip to $1 ..."
+    "$1/bin/python" -m ensurepip --upgrade --default-pip >/dev/null || fail "could not add pip to $1. Move $1 aside and run this again."
+  fi
+}
+
+say "Setting up the app (packages in .venv)"
+[ -x .venv/bin/python ] && note ".venv already exists."
+make_venv .venv
+.venv/bin/python -m pip install --quiet --upgrade pip
+.venv/bin/python -m pip install --quiet -e ".[all]"
 note "App packages are installed."
 
 if [ "$WITH_WEBUI" = 1 ]; then
   say "Setting up Open WebUI $WEBUI_VERSION (in .webui, data in .webui-data)"
-  if [ ! -x .webui/bin/python ]; then
-    "$UV" venv --quiet --python "$PYTHON_VERSION" .webui
-    record "dir .webui"
-  fi
+  make_venv .webui
   if [ "$(.webui/bin/python -c 'import importlib.metadata as m; print(m.version("open-webui"))' 2>/dev/null || true)" != "$WEBUI_VERSION" ]; then
     note "Installing (first time takes a few minutes)..."
-    "$UV" pip install --quiet --python .webui/bin/python "open-webui==$WEBUI_VERSION"
+    .webui/bin/python -m pip install --quiet --upgrade pip
+    .webui/bin/python -m pip install --quiet "open-webui==$WEBUI_VERSION"
   else
     note "Open WebUI $WEBUI_VERSION is already installed."
   fi
@@ -151,7 +161,7 @@ fi
 
 if [ "$WITH_MODELS" = 1 ]; then
   say "Getting the models"
-  for model in $(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL) = "([^"]*)".*/\2/p' src/config.py); do
+  for model in $(sed -nE 's/^(EMBED_MODEL|CHAT_MODEL|GRADE_MODEL) = "([^"]*)".*/\2/p' src/config.py); do
     if "$OLLAMA" list | awk 'NR > 1 {print $1}' | grep -qxF "$model"; then
       note "$model is already downloaded."
     else

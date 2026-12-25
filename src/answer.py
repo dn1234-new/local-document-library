@@ -8,6 +8,7 @@ If the system needs a detail, it asks you once and answers with your reply.
 If the documents have no answer, it offers to search online (TinySearch).
 """
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,15 +22,24 @@ from rag import ask, parse  # noqa: E402
 def where(e):
     if e.get("url"):   # a saved web page (src/webimport.py)
         return f"{e['file']} ({e['url']}, fetched {e.get('fetched')})"
-    page = f", page {e['page']}" if e.get("page") else ""
+    page = f", {e['where']}" if e.get("where") else (f", page {e['page']}" if e.get("page") else "")
     return f"{e['file']}{page}"
 
 
 def show(result):
+    if result.get("answer_mode") == "summary":   # a chapter summary (src/summary.py)
+        print(result["answer"])
+        print("\n" + result["evidence_text"])
+        return True
+    if result.get("answer_mode") == "outline":   # a whole-document question (src/outline.py)
+        print(result["answer"])
+        return result["status"] == "answered"
     if result["status"] == "answered" and result.get("answer_mode") == "write":
         cited = [e for e in result["evidence"] if e.get("cited")]
         others = [e for e in result["evidence"] if not e.get("cited")]
         print(result["answer"])
+        if result.get("diagram"):
+            print("\nDiagram (Mermaid code, drawn by the model; not checked):\n" + result["diagram"])
         print("\nEvidence (copied word for word from the documents):")
         for e in cited:
             print(f"  - ({where(e)}) {e['quote']}")
@@ -101,19 +111,23 @@ data_dir, question = sys.argv[1], sys.argv[2]
 tracer.SOURCE = "cli"
 library = open_library(data_dir)   # data/ = one collection; collections/ = several (#6)
 
+_t = time.perf_counter()
 result = library.answer(question)
+_took = time.perf_counter() - _t
 if result.get("collection") and len(library.names) > 1:
     print(f"[collection: {result['collection']}]")
 if result.get("trace_id") and tracer.ENABLED:
     print(f"[trace: {result['trace_id']}  (python src/trace_show.py {result['trace_id'][:6]})]")
-if not show(result):
-    if result["status"] == "clarify":
+shown_ok = show(result)
+print(f"\nAnswered in {_took:.1f} s")
+if not shown_ok:
+    if result["status"] == "clarify" and result.get("clarifying_question"):
         extra = ask_user(f"\n{result['clarifying_question']} (press Enter to skip): ").strip()
         if extra:
             print()
             result = library.answer(question, extra_context=extra)
             if show(result):
                 sys.exit(0)
-    if result["status"] != "answered":
+    if result["status"] != "answered" and result.get("answer_mode") != "outline":
         index = library.index_for(question)
         offer_web_search(question, index.about_for(index.retrieve(question)))

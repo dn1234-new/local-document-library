@@ -45,11 +45,11 @@ check("a real rewrite still differs", server._plain("deduction for filing jointl
 
 d = Path(tempfile.mkdtemp())
 (d / "a.pdf").write_bytes(b"%PDF-1.4")
-(d / "slides.pptx").write_bytes(b"x")
+(d / "notes.xyz").write_bytes(b"x")
 (d / ".hidden.xlsx").write_bytes(b"x")
 (d / "collection.json").write_text("{}")
 server.DATA_DIR = d
-check("unsupported files are listed, hidden and settings files are not", server.unsupported_files() == ["slides.pptx"],
+check("unsupported files are listed, hidden and settings files are not", server.unsupported_files() == ["notes.xyz"],
       server.unsupported_files())
 server._status.update(skipped=["slides.pptx"], indexing=None, announce=None)
 note = server.status_note()

@@ -85,6 +85,8 @@ def _where(e: dict) -> dict:
         out["url"], out["fetched"] = e["url"], e.get("fetched")
     if e.get("page"):
         out["page"] = e["page"]
+    if e.get("where"):   # "chapter 3: ...", "slide 5" (src/formats.py)
+        out["where"] = e["where"]
     return out
 
 
@@ -93,6 +95,11 @@ def compact(result: dict) -> dict:
     status = result["status"]
     out: dict = {"status": "not_found" if status == "unsure" else status, "notice": NOTICE}
     ev = result.get("evidence") or []
+    if result.get("answer_mode") in ("outline", "summary"):   # whole document, or a chapter summary
+        out["answer"] = result["answer"]
+        if result.get("evidence_text"):
+            out["checked_against"] = result["evidence_text"]
+        return out
     if status == "answered" and result.get("answer_mode") == "write":
         out["answer"] = result["answer"]
         out["answer_note"] = "Written by the local model from the evidence below; each sentence was checked against it."
