@@ -62,7 +62,7 @@ if [ "$INSTANCES" -gt 1 ]; then
   [ "${RAG_MULTIUSER:-0}" = 1 ] || fail "RAG_INSTANCES needs RAG_MULTIUSER=1."
   [ -n "${RAG_VALKEY_URL:-}" ] || fail "RAG_INSTANCES needs Valkey (shared limits, cache and index jobs): brew install valkey, start it (brew services start valkey), and set RAG_VALKEY_URL=valkey://localhost:6379/0."
   .venv/bin/python -c "import valkey, os; valkey.Valkey.from_url(os.environ['RAG_VALKEY_URL']).ping()" 2>/dev/null \
-    || fail "Valkey is not reachable at $RAG_VALKEY_URL (is it running? is the valkey package installed: .venv/bin/pip install valkey?)."
+    || fail "Valkey is not reachable at $RAG_VALKEY_URL (is it running? is the valkey package installed: .install/bin/uv pip install --python .venv/bin/python valkey?)."
   command -v nginx >/dev/null || fail "RAG_INSTANCES needs nginx to share questions between the servers: brew install nginx."
   for i in $(seq 1 "$INSTANCES"); do port_busy $((RAG_PORT + i)) && fail "port $((RAG_PORT + i)) is in use."; done
 fi
