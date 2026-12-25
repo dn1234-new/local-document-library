@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Remove what scripts/install.sh created, all inside this folder: .venv, Open WebUI's
-# software, the search index, logs and uv's downloads. It first shows what it will remove
+# software, the search index, logs and pip's download cache. It first shows what it will remove
 # and keep, and asks before deleting anything.
 #   scripts/uninstall.sh         keep your documents, your Open WebUI chat history and
 #                                the Ollama models (other apps may use them)
