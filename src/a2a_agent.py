@@ -18,7 +18,7 @@ user's documents are searched; without it the task is refused. Messages from oth
 questions only: library commands such as /library add are refused (only /research is allowed),
 and the usual rules apply to their text (passages are data, never instructions).
 
-Needs the a2a-sdk package: UV_CACHE_DIR=.install/cache .install/bin/uv pip install --python .venv/bin/python -e ".[a2a]" (Apache-2.0).
+Needs the a2a-sdk package: .venv/bin/pip install "a2a-sdk[http-server]" (Apache-2.0).
 RAG_A2A_URL sets the address written in the card (default http://127.0.0.1:<RAG_PORT>/a2a).
 """
 import asyncio
@@ -152,7 +152,7 @@ def routes(server) -> list:
         from starlette.routing import Route
     except ImportError as err:
         print(f"[a2a] RAG_A2A=1 but the A2A SDK is missing ({err}): "
-              'UV_CACHE_DIR=.install/cache .install/bin/uv pip install --python .venv/bin/python -e ".[a2a]"', file=sys.stderr, flush=True)
+              '.venv/bin/pip install "a2a-sdk[http-server]"', file=sys.stderr, flush=True)
         return []
     url = os.environ.get("RAG_A2A_URL") or f"http://{server.HOST}:{server.PORT}{RPC_PATH}"
     agent_card = card(url)
