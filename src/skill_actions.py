@@ -197,7 +197,11 @@ def research(request: str, ctx: Context) -> Reply:
                 if not req["question"]:
                     return Reply(RESEARCH_HELP)
                 names = getattr(lib, "indexes", {})
-                collection = req["collection"] or (ctx.collection if ctx.collection in names else None)
+                # The tutor's collection is the default scope; in multi-user mode (folder_for set) the
+                # context's collection only says where the user's own files go, so a question searches
+                # everything they may read (common and their own) unless they name a collection.
+                default = None if ctx.folder_for else ctx.collection
+                collection = req["collection"] or (default if default in names else None)
                 question = req["question"]
                 state = rs.run(lib, question, depth=req["depth"], collection=collection, folder_for=folder_for,
                                progress=ctx.progress, folder=ctx.research_dir)

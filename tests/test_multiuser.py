@@ -214,6 +214,19 @@ server._long_jobs.acquire()
 r = ask(B, "/research what does the handbook say")
 server._long_jobs.release()
 check("only one long job at a time", "another study guide or research run" in r, r)
+import research as _research  # noqa: E402
+_seen = {}
+_real_run = _research.run
+_research.run = lambda lib, q, **kw: _seen.update(kw) or {"report": "fake report", "path": "x", "reload": False,
+                                                          "run_id": "r1", "status": "done"}
+try:
+    ask(A, "/research what does the handbook say")
+    check("research searches common and own documents unless a collection is named",
+          _seen.get("collection") is None, _seen.get("collection"))
+    ask(A, "/research @handbook what does the handbook say")
+    check("a named collection is still honored", _seen.get("collection") == "handbook", _seen.get("collection"))
+finally:
+    _research.run = _real_run
 
 # ---------- HTTP ----------
 print("HTTP")
