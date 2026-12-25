@@ -42,8 +42,9 @@ calls = []
 
 
 def fake_respond(messages, collection=None, user=None):
+    import research
     q = messages[-1]["content"]
-    calls.append((q, user.key if user else None))
+    calls.append((q, user.key if user else None, getattr(research._read_only, "on", False)))
     jobs.report("writing the summary")
     time.sleep(1.2)
     return f"Answer to {q}.\n\n_Sources: book.pdf, page 4. Reply **evidence** to see the quotes._", {"status": "answered"}
@@ -97,6 +98,7 @@ async def main():
                                                                   for s, n in st), st)
             check("then completes", st and st[-1][0] == TaskState.TASK_STATE_COMPLETED, st[-1:])
             art = artifacts(events)
+            check("agents' requests run read-only (no web pages added for them)", calls and calls[-1][2] is True, calls)
             check("with the answer as an artifact", "Answer to summarize the chapter on nearby friends." in art.get("answer", ""), art)
             n = len(calls)
             _, events = await run_task(http, "/library add https://example.org")

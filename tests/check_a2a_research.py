@@ -14,7 +14,9 @@ Each question of tests/public/a2a_research_questions.json (6, written for this c
   2. over A2A: this script is the coordinator (planner, analyst, writer, checker on this Mac's
      model) and sends every part to two agents: the same server acting as admin@localhost (common
      library only) and as localuser@localhost (common plus own documents).
-Both see the same documents in total, so a difference comes from the delegation.
+Both see the same documents in total, so a difference comes from the delegation. The two take
+turns going first, since the second can be helped by answers the first saved. Web search is off on
+both sides: research asked over A2A never adds web pages (agents only read).
 
 Measured per question, written to logs/a2a_research_check.json after every question: seconds,
 model calls and tokens (for A2A also the tokens spent in the agents), key-fact coverage of the
@@ -89,7 +91,8 @@ def main() -> None:
         q, facts = item["question"], item.get("key_facts") or []
         print(f"\n[{i}/{len(qs)}] {q}", flush=True)
         row = {"question": q, "answerable": bool(facts)}
-        for name, fn in (("in_process", in_process), ("a2a", over_a2a)):
+        order = (("in_process", in_process), ("a2a", over_a2a))
+        for name, fn in (order if i % 2 else order[::-1]):   # take turns going first (saved answers)
             print(f"  {name}...", flush=True)
             r = fn(q)
             r["coverage"] = coverage(r["report"], facts)

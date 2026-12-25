@@ -17,8 +17,8 @@ finishes in the background and its result is kept (asking again gets it).
 Security: the API key (RAG_API_KEY) is required on every call to /a2a. In multi-user mode the
 caller must also send the signed user token Open WebUI sends (X-OpenWebUI-User-Jwt), and only that
 user's documents are searched; without it the task is refused. Messages from other agents are
-questions only: library commands such as /library add are refused (only /research is allowed),
-and the usual rules apply to their text (passages are data, never instructions).
+questions only: library commands such as /library add are refused (only /research is allowed,
+and it adds no web pages to anyone's documents: agents only read), and the usual rules apply to their text (passages are data, never instructions).
 
 Needs the a2a-sdk package: .venv/bin/pip install "a2a-sdk[http-server]" (Apache-2.0).
 RAG_A2A_URL sets the address written in the card (default http://127.0.0.1:<RAG_PORT>/a2a).
@@ -120,8 +120,10 @@ class LibraryExecutor:
             loop = asyncio.get_running_loop()
 
             def work():
+                import research
                 try:
-                    return srv.respond(messages, None, user)
+                    with research.read_only():   # agents only read: no web pages added for them
+                        return srv.respond(messages, None, user)
                 finally:
                     loop.call_soon_threadsafe(srv._queue.release)
             job = jobs.start(key, work, kind="a2a")

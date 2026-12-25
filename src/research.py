@@ -459,6 +459,21 @@ def _map_parts(fn, parts: list) -> list:
     return [fn(p) for p in parts]
 
 
+_read_only = threading.local()
+
+
+class read_only:
+    """No web pages added to anyone's documents by research run in this thread (requests from other
+    agents over A2A only read: src/a2a_agent.py)."""
+
+    def __enter__(self):
+        self.before = getattr(_read_only, "on", False)
+        _read_only.on = True
+
+    def __exit__(self, *exc):
+        _read_only.on = self.before
+
+
 class _AgentsLibrary:
     """Stands in for a library.Library when the documents are behind A2A agents: no local index."""
     indexes: dict = {}
@@ -647,7 +662,7 @@ def _web_gaps(state: dict, lib, folder_for, t0: float, calls0: int, say) -> dict
     folder = folder_for(scope) if folder_for and scope != ALL else None
     if not open_parts:
         return {"searched": []}
-    if not (config.AUTO_WEB and config.RESEARCH_WEB):
+    if not (config.AUTO_WEB and config.RESEARCH_WEB) or getattr(_read_only, "on", False):
         return {"searched": [], "off": True}
     if folder is None:
         state["skipped"].append("web search for gaps (no single collection to add pages to)")
